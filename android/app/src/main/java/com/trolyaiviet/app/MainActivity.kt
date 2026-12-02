@@ -127,6 +127,17 @@ class MainActivity : BridgeActivity() {
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
         }
+
+        @JavascriptInterface
+        fun getLatestNotificationJson(): String? {
+            val item = LatestNotificationStore.getLatest() ?: return null
+            return org.json.JSONObject().apply {
+                put("packageName", item.packageName)
+                put("sender", item.sender)
+                put("content", item.content)
+                put("postTimeMs", item.postTimeMs)
+            }.toString()
+        }
     }
 
     private inline fun runOnUiUnit(crossinline block: () -> Unit) {
