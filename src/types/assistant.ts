@@ -2,6 +2,9 @@ export type VoiceRegion = "south" | "north" | "central";
 export type VoiceGender = "female" | "male";
 export type SpeechRate = "slow" | "normal" | "fast";
 export type VolumePreset = "whisper" | "normal" | "loud";
+export type ThemeIntensity = "vibrant" | "deep" | "cosmic";
+export type WeatherAlertMode = "rain_only" | "all_changes";
+
 export type ScreenMode = "home" | "lockscreen" | "driving" | "background";
 export type MainTab = "assistant" | "notifications" | "history" | "settings";
 export type SettingsTab =
@@ -9,29 +12,19 @@ export type SettingsTab =
   | "notifications"
   | "volume"
   | "voice"
-  | "advanced"
+  | "tts_packs"
   | "appearance";
-export type WeatherAlertMode = "all_changes" | "rain_only" | "severe_only";
-export type ThemeIntensity = "vibrant" | "deep" | "cosmic";
 
-export interface VoicePack {
-  id: string;
-  name: string;
-  tagline: string;
-  description: string;
-  sampleText: string;
-  badge: string;
-}
-
-export interface MonitoredAppConfig {
+export interface InstalledAppConfig {
   id: string;
   name: string;
   packageName: string;
+  category: string;
   enabled: boolean;
-  category: "chat" | "social" | "system" | "mail";
+  accentColor: string;
 }
 
-export interface SmartFilterSettings {
+export interface SmartFilterConfig {
   punctuationPauses: boolean;
   formatCurrency: boolean;
   spellPhoneNumbers: boolean;
@@ -39,83 +32,75 @@ export interface SmartFilterSettings {
   translateEmojis: boolean;
   spellOtpCodes: boolean;
   summarizeLongMessages: boolean;
+  longMessageThreshold: number;
 }
 
 export interface AssistantSettings {
-  assistantName: string;
-  customWakePhrase: string;
+  // Tab 1: Trợ lý AI
   assistantEnabled: boolean;
+  assistantName: string;
   wakeWordEnabled: boolean;
-  lockScreenActivation: boolean;
+  customWakePhrase: string;
+  drivingMode: boolean;
   backgroundListening: boolean;
+  lockScreenActivation: boolean;
   batterySaverFaceDown: boolean;
   deepSleepEnabled: boolean;
   deepSleepStartHour: number;
   deepSleepEndHour: number;
-  drivingMode: boolean;
+  floatingWidgetEnabled: boolean;
 
+  // Tab 2: Đọc thông báo
   notificationReaderEnabled: boolean;
   senderOnlyPrivacy: boolean;
   askToReply: boolean;
   quietTimerEnabled: boolean;
   quietStartHour: number;
   quietEndHour: number;
+  allowedHours: boolean[]; // length 24 (0..23)
+  installedApps: InstalledAppConfig[];
+  smartFilter: SmartFilterConfig;
   weatherAlertEnabled: boolean;
   weatherAlertMode: WeatherAlertMode;
-  allowedHours: boolean[];
-  installedApps: MonitoredAppConfig[];
-  smartFilter: SmartFilterSettings;
 
-  assistantVolume: number;
-  mediaVolume: number;
+  // Tab 3: Âm lượng riêng
+  assistantVolume: number; // 0..100
   volumePreset: VolumePreset;
+  mediaVolume: number; // 0..100
   autoDuckMusic: boolean;
 
+  // Tab 4: Chọn giọng nói
   voiceGender: VoiceGender;
   voiceRegion: VoiceRegion;
-  activeVoicePackId: string;
   speechRate: SpeechRate;
 
-  floatingWidgetEnabled: boolean;
+  // Tab 5: Gói TTS riêng
+  activeVoicePackId: string;
+  downloadedPacks: string[];
+
+  // Tab 6: Giao diện
+  themeIntensity: ThemeIntensity;
   glass3DEffects: boolean;
   soundwaveAnimations: boolean;
-  themeIntensity: ThemeIntensity;
 }
 
-export interface ProductLinkItem {
+export interface VoicePackItem {
   id: string;
-  title: string;
-  storeName: string;
-  storeDomain: string;
-  url: string;
-  priceHint?: string;
-  description: string;
-}
-
-export interface ProductSearchResult {
-  query: string;
-  summaryText: string;
-  items: ProductLinkItem[];
-  source: "ai" | "fallback";
-}
-
-export interface EmbeddedBrowserState {
-  isOpen: boolean;
-  url: string;
-  title: string;
-  history: string[];
-  historyIndex: number;
-  reloadKey: number;
+  name: string;
+  subtitle: string;
+  sampleText: string;
+  sizeMb: number;
+  tag: string;
 }
 
 export interface ChatHistoryItem {
   id: string;
   role: "user" | "assistant";
   text: string;
+  spokenText?: string;
   timestamp: string;
   intent?: string;
   voicePackId?: string;
-  productLinks?: ProductLinkItem[];
 }
 
 export interface IncomingNotificationItem {
@@ -125,12 +110,13 @@ export interface IncomingNotificationItem {
   sender: string;
   rawContent: string;
   normalizedContent: string;
-  fullNormalizedContent?: string;
-  isLongMessage?: boolean;
   timestamp: string;
-  hourOfDay: number;
+  hour: number;
+  wasRead: boolean;
+  skipReason?: string;
+  isLongMessage?: boolean;
+  fullNormalizedContent?: string;
   repliedText?: string;
-  wasSilencedReason?: string;
 }
 
 export interface ReminderItem {
@@ -141,7 +127,7 @@ export interface ReminderItem {
   completed: boolean;
 }
 
-export interface HourlyWeatherPoint {
+export interface WeatherForecastHour {
   hour: number;
   isoTime: string;
   tempC: number;
@@ -166,7 +152,7 @@ export interface WeatherForecastData {
     windKmh: number;
     rainChance: number;
   };
-  hourly: HourlyWeatherPoint[];
+  hourly: WeatherForecastHour[];
 }
 
 export interface PermissionState {
