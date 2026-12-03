@@ -1,3 +1,4 @@
+// File: android/app/src/main/kotlin/vn/trolyai/vietassistant/MainActivity.kt
 package vn.trolyai.vietassistant
 
 import android.Manifest
