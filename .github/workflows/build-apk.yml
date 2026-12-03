@@ -15,7 +15,7 @@ on:
           - release
           - debug
       version_code:
-        description: "Android versionCode (tăng dần mỗi lần cập nhật đè APK)"
+        description: "Android versionCode (tang dan moi lan cap nhat de APK)"
         required: false
         default: "5"
       version_name:
@@ -116,51 +116,5 @@ jobs:
           if [ "$REQUESTED_TYPE" = "debug" ]; then
             GRADLE_TASK="assembleDebug"
           elif [ "${{ env.HAS_RELEASE_KEYSTORE }}" = "true" ]; then
-            GRADLE_TASK="assembleRelease"
-          else
-            echo "Chua du 4 secret keystore -> build assembleDebug de co chu ky cai dat duoc."
-            GRADLE_TASK="assembleDebug"
-          fi
-
-          MAX_ATTEMPTS=3
-          ATTEMPT=1
-          until ./gradlew "$GRADLE_TASK" --no-daemon; do
-            if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
-              echo "Gradle build failed after $MAX_ATTEMPTS attempts."
-              exit 1
-            fi
-            echo "Gradle gặp lỗi tải/mạng (lần $ATTEMPT/$MAX_ATTEMPTS), thử lại sau 15s..."
-            ATTEMPT=$((ATTEMPT + 1))
-            sleep 15
-          done
-
-      - name: Locate built APK
-        id: apk
-        run: |
-          APK_PATH=$(find android/app/build/outputs/apk -type f -name "*.apk" | sort | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "No APK found!"
-            exit 1
-          fi
-          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
-          echo "Found APK at: $APK_PATH"
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tro-ly-ai-viet-v${{ steps.version.outputs.name }}-${{ github.run_number }}
-          path: ${{ steps.apk.outputs.path }}
-          retention-days: 14
-
-      - name: Publish GitHub Release with APK
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.name }}-build.${{ github.run_number }}
-          name: Trợ Lý AI Việt v${{ steps.version.outputs.name }} (Build${{ github.run_number }})
-          body: "Ban build tu dong tu nhanh main."
-          files: ${{ steps.apk.outputs.path }}
-          draft: false
-          prerelease: false
-        env:
-        
+            GRADLE_TASK="
+            
