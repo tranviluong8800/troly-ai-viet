@@ -5,9 +5,35 @@ import {
   isBackendAvailable,
   parseJsonResponse,
 } from "../utils/apiConfig";
-import fashionStreetwearImg from "../assets/images/fashion_streetwear_1796298175819.jpg";
-import fashionDressImg from "../assets/images/fashion_dress_1796298175123.jpg";
-import fashionMenswearImg from "../assets/images/fashion_menswear_1796298175539.jpg";
+
+function makeFashionSvgDataUrl(
+  label: string,
+  subtitle: string,
+  bgStart: string,
+  bgEnd: string
+): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bgStart}"/><stop offset="100%" stop-color="${bgEnd}"/></linearGradient></defs><rect width="480" height="320" rx="24" fill="url(#g)"/><circle cx="400" cy="68" r="78" fill="rgba(255,255,255,0.12)"/><circle cx="80" cy="265" r="95" fill="rgba(255,255,255,0.08)"/><rect x="36" y="36" width="126" height="30" rx="15" fill="rgba(0,0,0,0.28)"/><text x="99" y="56" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="13" font-weight="bold" text-anchor="middle">SHOPEE MALL</text><text x="36" y="155" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="28" font-weight="bold">${label}</text><text x="36" y="192" fill="rgba(255,255,255,0.9)" font-family="Arial,sans-serif" font-size="16">${subtitle}</text><rect x="36" y="232" width="176" height="40" rx="12" fill="rgba(255,255,255,0.2)"/><text x="124" y="257" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="14" font-weight="bold" text-anchor="middle">Xem trên Shopee</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const fashionStreetwearImg = makeFashionSvgDataUrl(
+  "Streetwear Unisex",
+  "Áo khoác & Set đồ năng động",
+  "#7C3AED",
+  "#2563EB"
+);
+const fashionDressImg = makeFashionSvgDataUrl(
+  "Thời Trang Nữ",
+  "Đầm thiết kế & Áo kiểu",
+  "#EC4899",
+  "#8B5CF6"
+);
+const fashionMenswearImg = makeFashionSvgDataUrl(
+  "Thời Trang Nam",
+  "Sơ mi Linen & Quần Chino",
+  "#0EA5E9",
+  "#1E3A8A"
+);
 
 export interface ECommerceStoreDef {
   id: string;
@@ -194,105 +220,5 @@ export function buildLocalProductLinks(
             : "Bảo hành chính hãng VN",
     description: `Mở trực tiếp kết quả "${cleanKw}" tại ${store.name}.`,
     url: store.buildUrl(cleanKw),
-    shopeeUrl: store.id === "shopee" ? store.buildUrl(cleanKw) : undefined,
-    isShopee: store.id === "shopee",
-    imageUrl: pickProductImage(cleanKw, idx),
-    category: store.id === "shopee" ? "Ưu tiên Shopee" : "Tìm kiếm trực tiếp",
-    isDirectSearch: true,
-  }));
-}
 
-interface BackendProductSearchResponse {
-  query?: string;
-  summaryText?: string;
-  suggestions?: Array<{
-    title?: string;
-    storeId?: string;
-    priceHint?: string;
-    description?: string;
-    refinedKeyword?: string;
-  }>;
-}
-
-export const productSearchService = {
-  isProductSearchCommand,
-  extractProductSearchQuery,
-  detectPreferredStoreId,
-  buildLocalProductLinks,
-
-  async searchProducts(
-    rawQuery: string,
-    region: VoiceRegion = "south",
-    preferredStoreId?: string | null
-  ): Promise<ProductSearchResult> {
-    const keyword = extractProductSearchQuery(rawQuery) || rawQuery.trim();
-    const detectedStore = preferredStoreId || detectPreferredStoreId(rawQuery);
-    const baseLinks = buildLocalProductLinks(keyword, detectedStore);
-    const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-
-    if (isBackendAvailable()) {
-      try {
-        const res = await fetchApiWithTimeout(
-          buildApiUrl("/api/assistant/product-search"),
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: keyword, region, preferredStoreId: detectedStore }),
-          },
-          9000
-        );
-
-        const data = await parseJsonResponse<BackendProductSearchResponse>(res);
-        if (data && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
-          const aiItems: ProductLinkItem[] = data.suggestions.map((item, idx) => {
-            const store =
-              ECOMMERCE_STORES.find((s) => s.id === item.storeId) ||
-              ECOMMERCE_STORES[0];
-            const searchKw = (item.refinedKeyword || item.title || keyword).trim();
-            const url = store.buildUrl(searchKw);
-            const isShopee = store.id === "shopee";
-            return {
-              id: `ai-prod-${idx}-${store.id}`,
-              title: item.title?.trim() || `${keyword} (${store.name})`,
-              storeName: store.name,
-              storeDomain: store.domain,
-              priceHint: item.priceHint?.trim() || "Giá tham khảo theo sàn",
-              description:
-                item.description?.trim() ||
-                `Gợi ý mua "${searchKw}" tại ${store.name}.`,
-              url,
-              shopeeUrl: isShopee ? url : undefined,
-              isShopee,
-              imageUrl: pickProductImage(keyword, idx),
-              category: isShopee ? "Mở thẳng Shopee" : "Gợi ý thông minh",
-              isDirectSearch: true,
-            };
-          });
-
-          // Sort Shopee suggestions first
-          aiItems.sort((a, b) => (a.isShopee === b.isShopee ? 0 : a.isShopee ? -1 : 1));
-
-          return {
-            query: keyword,
-            createdAt: nowStr,
-            summaryText:
-              data.summaryText ||
-              `Đã tổng hợp ${aiItems.length} gợi ý mua "${keyword}" ngay trong ứng dụng. Chạm để mở thẳng app Shopee nhé.`,
-            items: aiItems,
-          };
-        }
-      } catch {
-        // Fallback to local suggestions when offline or standalone APK
-      }
-    }
-
-    return {
-      query: keyword,
-      createdAt: nowStr,
-      summaryText: isFashionQuery(keyword)
-        ? `Đây là các gợi ý quần áo đẹp kèm hình ảnh và link Shopee cho "${keyword}". Bấm vào để mở thẳng ứng dụng Shopee nhé.`
-        : `Đã tạo ${baseLinks.length} gợi ý tìm mua "${keyword}" (ưu tiên mở thẳng app Shopee nếu đã cài).`,
-      items: baseLinks,
-    };
-  },
-};
+    
