@@ -248,41 +248,6 @@ export const GlassShield3D: React.FC<IconProps> = ({ size = 24, className = "" }
   </svg>
 );
 
-export const GlassShoppingBag3D: React.FC<IconProps> = ({ size = 24, className = "" }) => (
-  <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-    <defs>
-      <linearGradient id="bagGrad" x1="14" y1="18" x2="50" y2="54" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
-        <stop offset="55%" stopColor="#C4B5FD" stopOpacity="0.55" />
-        <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.48" />
-      </linearGradient>
-    </defs>
-    <path
-      d="M23 22V18C23 13 27 9 32 9C37 9 41 13 41 18V22"
-      stroke="rgba(255,255,255,0.9)"
-      strokeWidth="3.2"
-      strokeLinecap="round"
-    />
-    <path
-      d="M15 22H49L52 50C52.2 52.2 50.5 54 48.3 54H15.7C13.5 54 11.8 52.2 12 50L15 22Z"
-      fill="url(#bagGrad)"
-      stroke="rgba(255,255,255,0.88)"
-      strokeWidth="2"
-      strokeLinejoin="round"
-    />
-    <circle cx="24" cy="30" r="2.5" fill="#FFFFFF" />
-    <circle cx="40" cy="30" r="2.5" fill="#FFFFFF" />
-  </svg>
-);
-
-export const GlassGlobe3D: React.FC<IconProps> = ({ size = 24, className = "" }) => (
-  <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-    <circle cx="32" cy="32" r="21" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.88)" strokeWidth="2" />
-    <ellipse cx="32" cy="32" rx="10" ry="21" stroke="rgba(255,255,255,0.75)" strokeWidth="2" />
-    <path d="M12 26H52M12 38H52" stroke="rgba(255,255,255,0.72)" strokeWidth="2" strokeLinecap="round" />
-  </svg>
-);
-
 interface HeroMic3DProps {
   isListening: boolean;
   isSpeaking: boolean;
