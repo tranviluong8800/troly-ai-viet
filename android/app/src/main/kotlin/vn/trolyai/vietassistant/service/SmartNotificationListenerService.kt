@@ -1,180 +1,278 @@
-package vn.trolyai.vietassistant.service
+package com.trolyai.viet
 
 import android.app.Notification
-import android.app.RemoteInput
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import vn.trolyai.vietassistant.audio.AssistantTtsEngine
-import vn.trolyai.vietassistant.util.SmartFilterOptions
-import vn.trolyai.vietassistant.util.VietnameseTtsFilter
-import java.util.Calendar
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 class SmartNotificationListenerService : NotificationListenerService() {
 
-    companion object {
-        val pendingReplyActions = ConcurrentHashMap<String, Notification.Action>()
-        @Volatile
-        var lastReplyPackage: String? = null
-        @Volatile
-        var lastSenderName: String? = null
-        var onNotificationSpeakRequest: ((pkg: String, appName: String, sender: String, rawContent: String, spokenPrompt: String) -> Unit)? = null
-        @Volatile
-        private var activeInstance: SmartNotificationListenerService? = null
-
-        fun sendReplyToLatest(replyMessage: String): Boolean {
-            val pkg = lastReplyPackage ?: return false
-            return activeInstance?.sendVoiceReply(pkg, replyMessage) ?: false
-        }
-
-        fun sendReplyForPackage(packageNameOrId: String, replyMessage: String): Boolean {
-            val instance = activeInstance ?: return false
-            if (pendingReplyActions.containsKey(packageNameOrId)) {
-                return instance.sendVoiceReply(packageNameOrId, replyMessage)
-            }
-            val matchedPkg = pendingReplyActions.keys.firstOrNull {
-                it.contains(packageNameOrId, ignoreCase = true)
-            } ?: lastReplyPackage ?: return false
-            return instance.sendVoiceReply(matchedPkg, replyMessage)
-        }
-    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val recentSpokenMap = ConcurrentHashMap<String, Long>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        activeInstance = this
     }
 
-    override fun onListenerDisconnected() {
-        if (activeInstance === this) {
-            activeInstance = null
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val statusBarNotification = sbn ?: return
+        if (!isNotificationReadingEnabled()) return
+
+        val pkgName = statusBarNotification.packageName.orEmpty().trim()
+        if (pkgName.isEmpty() || pkgName == applicationContext.packageName) return
+
+        // Chỉ đọc thông báo của các ứng dụng (cài đặt hoặc hệ thống) đã được người dùng chọn
+        if (!isPackageSelectedByUser(pkgName)) return
+
+        val notification = statusBarNotification.notification ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+            if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         }
-        super.onListenerDisconnected()
+
+        val extracted = extractNotificationText(notification) ?: return
+        val sender = extracted.sender.trim()
+        val body = extracted.body.trim()
+        if (body.isEmpty()) return
+
+        val appLabel = resolveAppLabel(pkgName)
+        val spokenText = if (sender.isNotEmpty() && !sender.equals(appLabel, ignoreCase = true)) {
+            "Thông báo $appLabel từ $sender: $body"
+        } else {
+            "Thông báo $appLabel: $body"
+        }
+
+        val dedupeKey = "$pkgName|$sender|$body"
+        val now = System.currentTimeMillis()
+        val lastSpokenAt = recentSpokenMap[dedupeKey]
+        if (lastSpokenAt != null && (now - lastSpokenAt) < DEDUPE_WINDOW_MS) {
+            return
+        }
+        recentSpokenMap[dedupeKey] = now
+        cleanupOldDedupeEntries(now)
+
+        mainHandler.post {
+            try {
+                AssistantTtsEngine.getInstance(applicationContext).speak(
+                    text = spokenText,
+                    flush = false
+                )
+            } catch (_: Exception) {
+            }
+        }
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) {
-        // Không tự đọc thông báo nền của chính app Trợ Lý AI
-        if (sbn.packageName == packageName) return
-        val flags = sbn.notification.flags
-        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
-        if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+    private data class ExtractedMessage(
+        val sender: String,
+        val body: String
+    )
 
-        val prefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
-        if (!prefs.getBoolean("assistant_enabled", true)) return
+    private fun extractNotificationText(notification: Notification): ExtractedMessage? {
+        val extras = notification.extras ?: return null
 
-        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE)
+            ?: ""
 
-        // 0. Kiểm tra chế độ Ngủ sâu qua đêm (tắt hoàn toàn đọc thông báo)
-        if (prefs.getBoolean("deep_sleep_enabled", false)) {
-            val start = prefs.getInt("deep_sleep_start_hour", 23)
-            val end = prefs.getInt("deep_sleep_end_hour", 6)
-            val inDeepSleep = if (start < end) {
-                currentHour in start until end
-            } else {
-                currentHour >= start || currentHour < end
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: ""
+
+        var sender = rawTitle.toString().trim()
+        var body = rawText.toString().trim()
+
+        if (body.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            if (!messages.isNullOrEmpty()) {
+                val lastBundle = messages.lastOrNull() as? Bundle
+                val msgText = lastBundle?.getCharSequence("text")?.toString()?.trim().orEmpty()
+                val msgSender = lastBundle?.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                if (msgText.isNotEmpty()) {
+                    body = msgText
+                    if (msgSender.isNotEmpty()) {
+                        sender = msgSender
+                    }
+                }
             }
-            if (inDeepSleep) return
         }
 
-        if (!prefs.getBoolean("notif_reader_enabled", true)) return
+        if (body.isEmpty()) return null
+        return ExtractedMessage(sender = sender, body = body)
+    }
 
-        // 1. Kiểm tra App có được tích chọn hay không
-        val allowedApps = prefs.getStringSet("allowed_apps", null)
-        if (allowedApps != null && !allowedApps.contains(sbn.packageName)) return
-
-        // 2. Kiểm tra Bảng 24 giờ (00h -> 23h)
-        val isHourChecked = prefs.getBoolean("hour_enabled_$currentHour", currentHour in 7..21)
-        if (!isHourChecked) return
-
-        // 3. Kiểm tra khung giờ im lặng nếu bật
-        if (prefs.getBoolean("quiet_timer_enabled", false)) {
-            val qStart = prefs.getInt("quiet_start_hour", 22)
-            val qEnd = prefs.getInt("quiet_end_hour", 7)
-            val inQuiet = if (qStart <= qEnd) {
-                currentHour in qStart..qEnd
-            } else {
-                currentHour >= qStart || currentHour <= qEnd
-            }
-            if (inQuiet) return
-        }
-
-        val extras = sbn.notification.extras ?: return
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
-        val content = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
-        if (content.isBlank()) return
-
-        // Lưu RemoteInput Action để trả lời bằng giọng nói ngay sau khi đọc
-        sbn.notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }?.let { action ->
-            pendingReplyActions[sbn.packageName] = action
-            lastReplyPackage = sbn.packageName
-            lastSenderName = sender
-        }
-
-        val appLabel = try {
-            packageManager.getApplicationLabel(
-                packageManager.getApplicationInfo(sbn.packageName, 0)
-            ).toString()
+    private fun resolveAppLabel(pkgName: String): String {
+        return try {
+            val appInfo = packageManager.getApplicationInfo(pkgName, 0)
+            packageManager.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty().ifEmpty { pkgName }
         } catch (_: Exception) {
-            sbn.packageName
+            pkgName
         }
+    }
 
-        val senderOnly = prefs.getBoolean("sender_only_privacy", false)
-        val askToReply = prefs.getBoolean("ask_to_reply", true)
+    private fun isNotificationReadingEnabled(): Boolean {
+        val prefs = getSharedPreferences(AssistantQuickTileService.PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_READ_NOTIFICATIONS_ENABLED)) return true
+        return prefs.getBoolean(KEY_READ_NOTIFICATIONS_ENABLED, true)
+    }
 
-        val filterOptions = SmartFilterOptions(
-            punctuationPauses = prefs.getBoolean("filter_punctuation_pauses", true),
-            formatCurrency = prefs.getBoolean("filter_format_currency", true),
-            spellPhoneNumbers = prefs.getBoolean("filter_spell_phone_numbers", true),
-            replaceLinks = prefs.getBoolean("filter_replace_links", true),
-            translateEmojis = prefs.getBoolean("filter_translate_emojis", true),
-            spellOtpCodes = prefs.getBoolean("filter_spell_otp_codes", true),
-            summarizeLongMessages = prefs.getBoolean("filter_summarize_long", true)
+    private fun isPackageSelectedByUser(pkgName: String): Boolean {
+        val prefs = getSharedPreferences(AssistantQuickTileService.PREFS_NAME, Context.MODE_PRIVATE)
+        val allowedSet = prefs.getStringSet(KEY_ALLOWED_NOTIFICATION_PACKAGES, null) ?: return false
+        return allowedSet.contains(pkgName)
+    }
+
+    private fun cleanupOldDedupeEntries(now: Long) {
+        if (recentSpokenMap.size < 100) return
+        val iterator = recentSpokenMap.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if ((now - entry.value) > DEDUPE_WINDOW_MS * 2) {
+                iterator.remove()
+            }
+        }
+    }
+
+    companion object {
+        const val KEY_READ_NOTIFICATIONS_ENABLED = "read_notifications_enabled"
+        const val KEY_ALLOWED_NOTIFICATION_PACKAGES = "allowed_notification_packages"
+        private const val DEDUPE_WINDOW_MS = 4000L
+
+        data class InstalledAppItem(
+            val packageName: String,
+            val appName: String,
+            val isSystemApp: Boolean,
+            val isSelected: Boolean
         )
 
-        val normalized = VietnameseTtsFilter.normalize(content, filterOptions, sender)
-        val baseSpeech = when {
-            senderOnly -> "Bạn có tin nhắn mới từ $appLabel của $sender"
-            normalized.isLongMessage -> normalized.spokenText
-            else -> "Thông báo từ $appLabel của $sender: ${normalized.spokenText}"
-        }
+        /**
+         * Lấy toàn bộ ứng dụng cài đặt + ứng dụng hệ thống có launch intent hoặc có thể gửi thông báo,
+         * sắp xếp ứng dụng đã chọn lên trước, sau đó theo tên ứng dụng.
+         */
+        fun getAllSelectableApps(context: Context): List<InstalledAppItem> {
+            val appContext = context.applicationContext
+            val pm = appContext.packageManager
+            val prefs = appContext.getSharedPreferences(
+                AssistantQuickTileService.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val selectedSet = prefs.getStringSet(KEY_ALLOWED_NOTIFICATION_PACKAGES, emptySet())
+                ?: emptySet()
 
-        val finalPrompt = if (askToReply && !normalized.isLongMessage && pendingReplyActions.containsKey(sbn.packageName)) {
-            "$baseSpeech. Bạn có muốn trả lời không?"
-        } else {
-            baseSpeech
-        }
-
-        // Nối trực tiếp với AssistantTtsEngine để đọc ngay cả khi màn hình tắt/app đóng
-        AssistantTtsEngine.getInstance(applicationContext).speakWithPreferences(finalPrompt) {
-            if (askToReply && prefs.getBoolean("driving_mode", false)) {
-                val resumeIntent = Intent(applicationContext, AssistantForegroundService::class.java).apply {
-                    action = AssistantForegroundService.ACTION_RESUME_LISTENING
-                }
-                applicationContext.startService(resumeIntent)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_UNINSTALLED_PACKAGES or PackageManager.GET_DISABLED_COMPONENTS
             }
+
+            val packages = try {
+                pm.getInstalledApplications(flags)
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            return packages
+                .asSequence()
+                .filter { appInfo ->
+                    appInfo.packageName != appContext.packageName &&
+                        appInfo.enabled
+                }
+                .map { appInfo ->
+                    val label = try {
+                        pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }.ifEmpty { appInfo.packageName }
+
+                    val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                        (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+
+                    InstalledAppItem(
+                        packageName = appInfo.packageName,
+                        appName = label,
+                        isSystemApp = isSystem,
+                        isSelected = selectedSet.contains(appInfo.packageName)
+                    )
+                }
+                .distinctBy { it.packageName }
+                .sortedWith(
+                    compareByDescending<InstalledAppItem> { it.isSelected }
+                        .thenBy { it.appName.lowercase() }
+                )
+                .toList()
         }
 
-        // Đồng thời đẩy callback về MainActivity / WebView khi app đang mở
-        onNotificationSpeakRequest?.invoke(sbn.packageName, appLabel, sender, content, finalPrompt)
-    }
-
-    fun sendVoiceReply(packageName: String, replyMessage: String): Boolean {
-        val action = pendingReplyActions[packageName] ?: return false
-        val remoteInputs = action.remoteInputs ?: return false
-        val intent = Intent()
-        val bundle = Bundle()
-        for (input in remoteInputs) {
-            bundle.putCharSequence(input.resultKey, replyMessage)
+        fun getAllSelectableAppsAsJson(context: Context): String {
+            val arr = JSONArray()
+            getAllSelectableApps(context).forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("packageName", item.packageName)
+                        put("appName", item.appName)
+                        put("isSystemApp", item.isSystemApp)
+                        put("isSelected", item.isSelected)
+                    }
+                )
+            }
+            return arr.toString()
         }
-        RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)
-        return try {
-            action.actionIntent.send(this, 0, intent)
-            pendingReplyActions.remove(packageName)
-            true
-        } catch (_: Exception) {
-            false
+
+        fun setSelectedNotificationPackages(context: Context, packageNames: Collection<String>) {
+            val appContext = context.applicationContext
+            val cleanSet = packageNames
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != appContext.packageName }
+                .toSet()
+
+            appContext.getSharedPreferences(
+                AssistantQuickTileService.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+                .edit()
+                .putStringSet(KEY_ALLOWED_NOTIFICATION_PACKAGES, cleanSet)
+                .apply()
+        }
+
+        fun toggleNotificationPackage(context: Context, packageName: String, enabled: Boolean) {
+            val cleanPkg = packageName.trim()
+            if (cleanPkg.isEmpty()) return
+
+            val appContext = context.applicationContext
+            val prefs = appContext.getSharedPreferences(
+                AssistantQuickTileService.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val current = prefs.getStringSet(KEY_ALLOWED_NOTIFICATION_PACKAGES, emptySet())
+                ?.toMutableSet()
+                ?: mutableSetOf()
+
+            if (enabled) {
+                current.add(cleanPkg)
+            } else {
+                current.remove(cleanPkg)
+            }
+
+            prefs.edit()
+                .putStringSet(KEY_ALLOWED_NOTIFICATION_PACKAGES, current)
+                .apply()
+        }
+
+        fun buildOpenNotificationAccessIntent(): Intent {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            } else {
+                @Suppress("DEPRECATION")
+                Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+            }
         }
     }
 }
