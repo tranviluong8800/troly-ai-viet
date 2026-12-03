@@ -2,11 +2,12 @@ export type VoiceRegion = "south" | "north" | "central";
 export type VoiceGender = "female" | "male";
 export type SpeechRate = "slow" | "normal" | "fast";
 export type VolumePreset = "whisper" | "normal" | "loud";
-export type ThemeIntensity = "vibrant" | "deep" | "cosmic";
+export type ThemeIntensity = "vibrant" | "deep" | "cosmic" | "white";
 export type WeatherAlertMode = "rain_only" | "all_changes";
 
 export type ScreenMode = "home" | "lockscreen" | "driving" | "background";
-export type MainTab = "assistant" | "notifications" | "history" | "settings";
+export type MainTab = "assistant" | "browser" | "notifications" | "history" | "settings";
+export type DedicatedScreenMode = "web" | "products";
 export type SettingsTab =
   | "ai"
   | "notifications"
@@ -22,6 +23,8 @@ export interface InstalledAppConfig {
   category: string;
   enabled: boolean;
   accentColor: string;
+  isSystem?: boolean;
+  iconDataUrl?: string;
 }
 
 export interface SmartFilterConfig {
@@ -93,6 +96,43 @@ export interface VoicePackItem {
   tag: string;
 }
 
+export interface ProductLinkItem {
+  id: string;
+  title: string;
+  storeName: string;
+  storeDomain: string;
+  priceHint?: string;
+  description: string;
+  url: string;
+  shopeeUrl?: string;
+  isShopee?: boolean;
+  imageUrl?: string;
+  category?: string;
+  isDirectSearch?: boolean;
+}
+
+export interface ProductSearchResult {
+  query: string;
+  createdAt: string;
+  summaryText: string;
+  items: ProductLinkItem[];
+}
+
+export interface EmbeddedBrowserState {
+  isOpen: boolean;
+  url: string;
+  title: string;
+  history: string[];
+  historyIndex: number;
+  reloadKey: number;
+}
+
+export interface ChatExternalLink {
+  label: string;
+  url: string;
+  kind?: "youtube" | "shopee" | "web";
+}
+
 export interface ChatHistoryItem {
   id: string;
   role: "user" | "assistant";
@@ -101,6 +141,8 @@ export interface ChatHistoryItem {
   timestamp: string;
   intent?: string;
   voicePackId?: string;
+  productLinks?: ProductLinkItem[];
+  externalLink?: ChatExternalLink;
 }
 
 export interface IncomingNotificationItem {
@@ -155,6 +197,19 @@ export interface WeatherForecastData {
   hourly: WeatherForecastHour[];
 }
 
+export interface ContactMatch {
+  name: string;
+  number: string;
+  label?: string;
+}
+
+export interface ContactDisambiguationRequest {
+  action: "call" | "sms";
+  query: string;
+  smsBody?: string;
+  matches: ContactMatch[];
+}
+
 export interface PermissionState {
   microphone: boolean;
   notificationAccess: boolean;
@@ -162,4 +217,5 @@ export interface PermissionState {
   lockScreenOverlay: boolean;
   installedAppsQuery: boolean;
   location: boolean;
+  contacts: boolean;
 }
