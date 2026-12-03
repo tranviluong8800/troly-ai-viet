@@ -1,16 +1,4 @@
 import { SpeechRate, VoiceGender, VoiceRegion } from "../types/assistant";
-import { audioEngine } from "../utils/audioEngine";
-
-interface NativeSpeechBridge {
-  speak?: (text: string, rate: number, pitch: number, volume: number) => void;
-  stopSpeaking?: () => void;
-}
-
-function getNativeSpeechBridge(): NativeSpeechBridge | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as { AndroidAssistant?: NativeSpeechBridge };
-  return win.AndroidAssistant || null;
-}
 
 export interface SpeakOptions {
   text: string;
@@ -18,38 +6,29 @@ export interface SpeakOptions {
   voiceRegion: VoiceRegion;
   voicePackId: string;
   speechRate: SpeechRate;
-  onAmplitude: (level: number) => void;
-  onEnded: () => void;
+  onAmplitude?: (level: number) => void;
+  onEnded?: () => void;
 }
 
 class TtsService {
-  private amplitudeTimer: number | null = null;
-  private activeAudio: HTMLAudioElement | null = null;
-  private fallbackTimer: number | null = null;
-  private endedCallback: (() => void) | null = null;
+  private currentAudio: HTMLAudioElement | null = null;
+  private rafId: number | null = null;
+  private stopped = false;
 
-  public stop(): void {
-    if (this.amplitudeTimer !== null) {
-      clearInterval(this.amplitudeTimer);
-      this.amplitudeTimer = null;
+  stop(): void {
+    this.stopped = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
     }
-    if (this.fallbackTimer !== null) {
-      clearTimeout(this.fallbackTimer);
-      this.fallbackTimer = null;
-    }
-    if (this.activeAudio) {
+    if (this.currentAudio) {
       try {
-        this.activeAudio.pause();
-        this.activeAudio.src = "";
+        this.currentAudio.pause();
+        this.currentAudio.currentTime = 0;
       } catch {
         // ignore
       }
-      this.activeAudio = null;
-    }
-    try {
-      getNativeSpeechBridge()?.stopSpeaking?.();
-    } catch {
-      // ignore
+      this.currentAudio = null;
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
@@ -58,157 +37,129 @@ class TtsService {
         // ignore
       }
     }
-    audioEngine.setDucked(false);
-    this.endedCallback?.();
-    this.endedCallback = null;
   }
 
-  public async speak(options: SpeakOptions): Promise<void> {
-    const {
-      text,
-      voiceGender,
-      voiceRegion,
-      voicePackId,
-      speechRate,
-      onAmplitude,
-      onEnded,
-    } = options;
+  private getApiBaseUrl(): string {
+    const raw = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || "";
+    return raw.replace(/\/+$/, "");
+  }
 
-    this.stop();
-    this.endedCallback = onEnded;
-
-    const cleanText = text.trim();
-    if (!cleanText) {
-      this.stop();
-      return;
-    }
-
-    audioEngine.setDucked(true);
-
-    const rateMultiplier = speechRate === "slow" ? 0.84 : speechRate === "fast" ? 1.18 : 1.0;
-    const basePitch =
-      voicePackId === "chau-tinh-tri"
-        ? 1.24
-        : voicePackId === "tre-con"
-          ? 1.38
-          : voicePackId === "ong-chu-mien-tay"
-            ? 0.86
-            : voicePackId === "thay-giao"
-              ? 0.94
-              : voicePackId === "nghiem-tuc"
-                ? 0.96
-                : voiceGender === "male"
-                  ? 0.88
-                  : 1.08;
-
-    const vol = audioEngine.getAssistantVolume();
-
-    // Start animated speech amplitude loop
-    let tick = 0;
-    this.amplitudeTimer = window.setInterval(() => {
-      tick += 1;
-      const lvl = 0.25 + Math.abs(Math.sin(tick * 0.45)) * 0.65;
-      onAmplitude(lvl);
-    }, 90);
-
-    const finishSpeaking = () => {
-      if (this.amplitudeTimer !== null) {
-        clearInterval(this.amplitudeTimer);
-        this.amplitudeTimer = null;
-      }
-      if (this.fallbackTimer !== null) {
-        clearTimeout(this.fallbackTimer);
-        this.fallbackTimer = null;
-      }
-      onAmplitude(0);
-      audioEngine.setDucked(false);
-      const cb = this.endedCallback;
-      this.endedCallback = null;
-      cb?.();
-    };
-
-    // 1. Native Android TTS bridge if available
-    const nativeBridge = getNativeSpeechBridge();
-    if (nativeBridge?.speak) {
-      try {
-        nativeBridge.speak(cleanText, rateMultiplier, basePitch, vol);
-        const estimatedMs = Math.max(1800, Math.min(18000, cleanText.length * 75));
-        this.fallbackTimer = window.setTimeout(finishSpeaking, estimatedMs);
+  private fallbackBrowserSpeech(options: SpeakOptions): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.stopped || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        options.onEnded?.();
+        resolve();
         return;
-      } catch {
-        // fallback below
       }
-    }
 
-    // 2. Try backend TTS synthesis endpoint if available
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(options.text);
+        utter.lang = "vi-VN";
+        utter.rate = options.speechRate === "slow" ? 0.85 : options.speechRate === "fast" ? 1.18 : 1.0;
+
+        let tick = 0;
+        const pulse = () => {
+          if (this.stopped) return;
+          tick += 1;
+          options.onAmplitude?.(0.35 + Math.abs(Math.sin(tick * 0.35)) * 0.55);
+          this.rafId = requestAnimationFrame(pulse);
+        };
+
+        utter.onstart = () => {
+          pulse();
+        };
+        utter.onend = () => {
+          if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+          options.onAmplitude?.(0);
+          options.onEnded?.();
+          resolve();
+        };
+        utter.onerror = () => {
+          if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+          options.onAmplitude?.(0);
+          options.onEnded?.();
+          resolve();
+        };
+
+        window.speechSynthesis.speak(utter);
+      } catch {
+        options.onAmplitude?.(0);
+        options.onEnded?.();
+        resolve();
+      }
+    });
+  }
+
+  async speak(options: SpeakOptions): Promise<void> {
+    this.stop();
+    this.stopped = false;
+
+    const baseUrl = this.getApiBaseUrl();
     try {
-      const resp = await fetch("/api/tts", {
+      const res = await fetch(`${baseUrl}/api/assistant/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: cleanText,
-          voiceGender,
-          voiceRegion,
-          voicePackId,
-          speechRate,
+          text: options.text,
+          voiceGender: options.voiceGender,
+          region: options.voiceRegion,
+          voicePackId: options.voicePackId,
+          speechRate: options.speechRate,
         }),
       });
-      if (resp.ok) {
-        const contentType = resp.headers.get("content-type") || "";
-        if (contentType.includes("audio")) {
-          const blob = await resp.blob();
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          audio.volume = Math.max(0.05, Math.min(1, vol));
-          this.activeAudio = audio;
-          audio.onended = () => {
-            URL.revokeObjectURL(url);
-            this.activeAudio = null;
-            finishSpeaking();
-          };
-          audio.onerror = () => {
-            URL.revokeObjectURL(url);
-            this.activeAudio = null;
-            finishSpeaking();
-          };
-          await audio.play();
-          return;
-        }
-      }
-    } catch {
-      // fallback to browser Web Speech API
-    }
 
-    // 3. Browser SpeechSynthesis fallback
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        const utter = new SpeechSynthesisUtterance(cleanText);
-        utter.lang = "vi-VN";
-        utter.rate = rateMultiplier;
-        utter.pitch = basePitch;
-        utter.volume = Math.max(0.05, Math.min(1, vol));
-
-        const voices = window.speechSynthesis.getVoices();
-        const viVoice =
-          voices.find((v) => v.lang.toLowerCase().startsWith("vi")) || voices[0];
-        if (viVoice) utter.voice = viVoice;
-
-        utter.onend = finishSpeaking;
-        utter.onerror = finishSpeaking;
-
-        const estimatedMs = Math.max(2000, Math.min(20000, cleanText.length * 80));
-        this.fallbackTimer = window.setTimeout(finishSpeaking, estimatedMs);
-
-        window.speechSynthesis.speak(utter);
+      if (!res.ok || this.stopped) {
+        await this.fallbackBrowserSpeech(options);
         return;
-      } catch {
-        // fallback below
+      }
+
+      const data = await res.json();
+      if (!data?.audioBase64 || this.stopped) {
+        await this.fallbackBrowserSpeech(options);
+        return;
+      }
+
+      const mime = data.mimeType || "audio/wav";
+      const audio = new Audio(`data:${mime};base64,${data.audioBase64}`);
+      this.currentAudio = audio;
+
+      await new Promise<void>((resolve) => {
+        let tick = 0;
+        const animate = () => {
+          if (this.stopped || audio.paused || audio.ended) return;
+          tick += 1;
+          options.onAmplitude?.(0.3 + Math.abs(Math.sin(tick * 0.28)) * 0.65);
+          this.rafId = requestAnimationFrame(animate);
+        };
+
+        audio.onplay = () => {
+          animate();
+        };
+        audio.onended = () => {
+          if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+          options.onAmplitude?.(0);
+          this.currentAudio = null;
+          options.onEnded?.();
+          resolve();
+        };
+        audio.onerror = () => {
+          if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+          this.currentAudio = null;
+          this.fallbackBrowserSpeech(options).then(resolve);
+        };
+
+        audio.play().catch(() => {
+          if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+          this.currentAudio = null;
+          this.fallbackBrowserSpeech(options).then(resolve);
+        });
+      });
+    } catch {
+      if (!this.stopped) {
+        await this.fallbackBrowserSpeech(options);
       }
     }
-
-    // 4. Pure visual simulation fallback if no TTS engine is present
-    const simMs = Math.max(1500, Math.min(10000, cleanText.length * 65));
-    this.fallbackTimer = window.setTimeout(finishSpeaking, simMs);
   }
 }
 
