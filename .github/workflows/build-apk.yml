@@ -62,7 +62,11 @@ jobs:
       - name: Sync Capacitor & Android project
         run: |
           npm run build
-          if [ ! -f "android/gradlew" ]; then
+          if [ ! -d "android" ]; then
+            npx --yes cap add android
+          elif [ ! -f "android/gradlew" ]; then
+            echo "Thu muc android/ ton tai nhung thieu gradlew -> tao lai sach de co Gradle wrapper"
+            rm -rf android
             npx --yes cap add android
           fi
           npx --yes cap sync android
