@@ -1,4 +1,3 @@
-// File: android/app/src/main/kotlin/vn/trolyai/vietassistant/MainActivity.kt
 package vn.trolyai.vietassistant
 
 import android.Manifest
@@ -61,6 +60,7 @@ class MainActivity : BridgeActivity() {
         ttsEngine = AssistantTtsEngine.getInstance(applicationContext)
         WeatherAlertWorker.schedulePeriodic(applicationContext)
 
+        // Cấu hình WebView cho phép audio autoplay, micro WebRTC & cầu nối JavascriptInterface
         bridge?.webView?.let { webView ->
             webView.settings.javaScriptEnabled = true
             webView.settings.domStorageEnabled = true
@@ -94,6 +94,7 @@ class MainActivity : BridgeActivity() {
         try {
             unregisterReceiver(tileStateReceiver)
         } catch (_: Exception) {
+            // ignore
         }
         super.onStop()
     }
@@ -108,6 +109,7 @@ class MainActivity : BridgeActivity() {
         try {
             activeSpeechRecognizer?.destroy()
         } catch (_: Exception) {
+            // ignore
         }
         super.onDestroy()
     }
@@ -267,6 +269,7 @@ class MainActivity : BridgeActivity() {
 
                 editor.apply()
 
+                // Cập nhật service chạy nền theo trạng thái mới
                 if (obj.optBoolean("assistantEnabled", true) && obj.optBoolean("backgroundListening", true)) {
                     val fgIntent = Intent(this@MainActivity, AssistantForegroundService::class.java).apply {
                         action = AssistantForegroundService.ACTION_REFRESH_STATE
@@ -278,6 +281,7 @@ class MainActivity : BridgeActivity() {
                     }
                 }
             } catch (_: Exception) {
+                // ignore malformed JSON
             }
         }
 
@@ -502,6 +506,7 @@ class MainActivity : BridgeActivity() {
                 try {
                     activeSpeechRecognizer?.stopListening()
                 } catch (_: Exception) {
+                    // ignore
                 }
             }
         }
