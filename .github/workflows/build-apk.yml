@@ -64,11 +64,7 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          if [ -f package.json ] && grep -q '"cap:sync"' package.json; then
-            npm run cap:sync
-          elif npx --no-install cap --version >/dev/null 2>&1; then
-            npx cap sync android
-          fi
+          npx cap sync android
 
       - name: Ensure Gradle wrapper is executable
         run: |
