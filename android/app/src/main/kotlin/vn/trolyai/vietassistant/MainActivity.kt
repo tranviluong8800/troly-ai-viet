@@ -919,11 +919,26 @@ class MainActivity : BridgeActivity() {
 
         @JavascriptInterface
         fun launchAppByQuery(query: String): Boolean {
+            val trimmedQuery = query.trim()
+            if (trimmedQuery.isEmpty()) return false
+
             var launched = false
             runOnUiUnit {
-                val matchedPkg = resolveAppByQuery(query)
+                val matchedPkg = resolveAppByQuery(trimmedQuery)
                 if (matchedPkg != null) {
                     launched = launchPackageDirectly(matchedPkg)
+                } else if (
+                    trimmedQuery.startsWith("https://", ignoreCase = true) ||
+                    trimmedQuery.startsWith("http://", ignoreCase = true)
+                ) {
+                    launched = openExternalUrl(trimmedQuery)
+                } else {
+                    emitEventToWeb(
+                        "app_not_found",
+                        JSONObject().apply {
+                            put("query", trimmedQuery)
+                        }.toString()
+                    )
                 }
             }
             return launched
@@ -1490,7 +1505,10 @@ class MainActivity : BridgeActivity() {
 
                             override fun onError(error: Int) {
                                 releaseSpeechRecognizer()
-                                emitEventToWeb("speech_error", "{}")
+                                emitEventToWeb(
+                                    "speech_error",
+                                    JSONObject().put("code", error).toString()
+                                )
                             }
 
                             override fun onPartialResults(partialResults: Bundle?) {
@@ -1555,6 +1573,11 @@ class MainActivity : BridgeActivity() {
                     activeSpeechRecognizer?.stopListening()
                 } catch (_: Exception) {
                 }
+                mainHandler.postDelayed({
+                    if (activeSpeechRecognizer != null) {
+                        releaseSpeechRecognizer()
+                    }
+                }, 400L)
             }
         }
     }
@@ -1606,7 +1629,7 @@ class MainActivity : BridgeActivity() {
                     startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     )
-                } catch (_: Exception) {
+                } catch (_: Exception)
                 }
             }
         }
