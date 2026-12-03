@@ -100,7 +100,7 @@ export const ANDROID_SOURCE_FILES: AndroidSourceFile[] = [
         <service
             android:name=".service.SmartNotificationListenerService"
             android:label="Trợ Lý AI - Đọc Thông Báo"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:permission="android:permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -1408,7 +1408,7 @@ class WeatherAlertWorker(appContext: Context, params: WorkerParameters) : Corout
   {
     path: ".github/workflows/build-apk.yml",
     language: "yaml",
-    description: "GitHub Actions workflow tự động build web bundle (dist/), đồng bộ Capacitor Android và xuất file app-debug.apk.",
+    description: "GitHub Actions workflow tự động build web bundle (dist/), đồng bộ Capacitor Android và xuất file APK với version_code / version_name.",
     code: `name: Build Android APK
 
 on:
@@ -1422,6 +1422,14 @@ on:
         description: "Optional backend API origin (e.g. https://your-backend.run.app)"
         required: false
         default: ""
+      version_code:
+        description: "Android versionCode (tăng dần mỗi lần cập nhật đè APK)"
+        required: false
+        default: "5"
+      version_name:
+        description: "Android versionName"
+        required: false
+        default: "1.0.4"
 
 jobs:
   build-apk:
@@ -1445,6 +1453,8 @@ jobs:
       - name: Build web bundle (dist/)
         env:
           VITE_API_BASE_URL: \${{ inputs.vite_api_base_url || vars.VITE_API_BASE_URL || '' }}
+          ANDROID_VERSION_CODE: \${{ inputs.version_code || github.run_number || '5' }}
+          ANDROID_VERSION_NAME: \${{ inputs.version_name || '1.0.4' }}
         run: npm run build
 
       - name: Sync web assets with Capacitor Android project
