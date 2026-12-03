@@ -14,6 +14,14 @@ on:
         options:
           - release
           - debug
+      version_code:
+        description: "Android versionCode (tăng dần mỗi lần cập nhật đè APK)"
+        required: false
+        default: "5"
+      version_name:
+        description: "Android versionName"
+        required: false
+        default: "1.0.4"
 
 permissions:
   contents: write
@@ -73,13 +81,13 @@ jobs:
         id: version
         run: |
           RUN_NUM="${{ github.run_number }}"
-          NEXT_CODE=$((4 + RUN_NUM))
-          NEXT_NAME="1.0.$((3 + RUN_NUM))"
+          NEXT_CODE="${{ inputs.version_code || github.run_number || '5' }}"
+          NEXT_NAME="${{ inputs.version_name || '1.0.4' }}"
           echo "code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
           echo "name=$NEXT_NAME" >> "$GITHUB_OUTPUT"
           echo "ANDROID_VERSION_CODE=$NEXT_CODE" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_NAME=$NEXT_NAME" >> "$GITHUB_ENV"
-          echo "Building APK versionName=$NEXT_NAME versionCode=$NEXT_CODE"
+          echo "Building APK versionName=$NEXT_NAME versionCode=$NEXT_CODE (run #${RUN_NUM})"
 
       - name: Build APK with Gradle
         run: |
