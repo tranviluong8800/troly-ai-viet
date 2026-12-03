@@ -8,6 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -20,10 +25,12 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.AlarmClock
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Base64
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -31,6 +38,7 @@ import android.webkit.WebChromeClient
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.getcapacitor.BridgeActivity
+import org.json.JSONArray
 import org.json.JSONObject
 import vn.trolyai.vietassistant.audio.AssistantTtsEngine
 import vn.trolyai.vietassistant.service.AssistantForegroundService
@@ -39,6 +47,7 @@ import vn.trolyai.vietassistant.service.FloatingBubbleService
 import vn.trolyai.vietassistant.service.SmartNotificationListenerService
 import vn.trolyai.vietassistant.util.LatestNotificationStore
 import vn.trolyai.vietassistant.worker.WeatherAlertWorker
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -229,6 +238,7 @@ class MainActivity : BridgeActivity() {
 
             cameraManager.setTorchMode(cameraId, enabled)
             isFlashlightOn = enabled
+            emitEventToWeb("flashlight_changed", JSONObject().put("enabled", enabled).toString())
             true
         } catch (_: Exception) {
             false
@@ -313,6 +323,260 @@ class MainActivity : BridgeActivity() {
     }
 
     // =========================================================
+    // DANH BẠ & ỨNG DỤNG CÀI ĐẶT
+    // =========================================================
+
+    private fun hasContactsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun queryContactsByName(query: String): List<JSONObject> {
+        val results = mutableListOf<JSONObject>()
+        if (!hasContactsPermission()) return results
+
+        val trimmed = query.trim()
+        var cursor: Cursor? = null
+        try {
+            val selection = if (trimmed.isNotEmpty()) {
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+            } else {
+                null
+            }
+            val selectionArgs = if (trimmed.isNotEmpty()) {
+                arrayOf("%$trimmed%")
+            } else {
+                null
+            }
+
+            cursor = contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.TYPE
+                ),
+                selection,
+                selectionArgs,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+            )
+
+            cursor?.use { c ->
+                val nameIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val typeIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+
+                while (c.moveToNext() && results.size < 20) {
+                    val name = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else ""
+                    val number = if (numIdx >= 0) c.getString(numIdx).orEmpty().trim() else ""
+                    val typeInt = if (typeIdx >= 0) c.getInt(typeIdx) else ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+                    if (number.isNotEmpty()) {
+                        val label = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
+                            resources,
+                            typeInt,
+                            ""
+                        ).toString()
+                        results.add(
+                            JSONObject().apply {
+                                put("name", name.ifEmpty { number })
+                                put("number", number)
+                                put("label", label)
+                            }
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                cursor?.close()
+            } catch (_: Exception) {
+            }
+        }
+        return results
+    }
+
+    private fun performDirectCall(phoneNumber: String, displayName: String? = null): Boolean {
+        return try {
+            val cleanNumber = phoneNumber.replace(Regex("[^0-9+#*]"), "")
+            if (cleanNumber.isEmpty()) return false
+
+            val hasCallPerm = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CALL_PHONE
+            ) == PackageManager.PERMISSION_GRANTED
+
+            val intent = Intent(
+                if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL,
+                Uri.parse("tel:$cleanNumber")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+
+            emitEventToWeb(
+                "contact_action_executed",
+                JSONObject().apply {
+                    put("action", "call")
+                    put("name", displayName ?: cleanNumber)
+                    put("number", cleanNumber)
+                }.toString()
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun performDirectSms(phoneNumber: String, body: String, displayName: String? = null): Boolean {
+        return try {
+            val cleanNumber = phoneNumber.replace(Regex("[^0-9+#*]"), "")
+            val uri = Uri.parse("smsto:$cleanNumber")
+            val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+                if (body.isNotEmpty()) {
+                    putExtra("sms_body", body)
+                    putExtra(Intent.EXTRA_TEXT, body)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+
+            emitEventToWeb(
+                "contact_action_executed",
+                JSONObject().apply {
+                    put("action", "sms")
+                    put("name", displayName ?: cleanNumber)
+                    put("number", cleanNumber)
+                    put("body", body)
+                }.toString()
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun handleContactIntent(action: String, contactOrNumber: String, smsBody: String = ""): Boolean {
+        val raw = contactOrNumber.trim()
+        val digitsOnly = raw.replace(Regex("[^0-9+]"), "")
+
+        if (digitsOnly.length >= 3 && raw.replace(Regex("[0-9+\\s().-]"), "").isEmpty()) {
+            return if (action == "sms") {
+                performDirectSms(digitsOnly, smsBody, raw)
+            } else {
+                performDirectCall(digitsOnly, raw)
+            }
+        }
+
+        if (!hasContactsPermission()) {
+            emitEventToWeb(
+                "contact_permission_needed",
+                JSONObject().apply {
+                    put("action", action)
+                    put("query", raw)
+                }.toString()
+            )
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.READ_CONTACTS),
+                1004
+            )
+            return false
+        }
+
+        val matches = queryContactsByName(raw)
+        if (matches.isEmpty()) {
+            emitEventToWeb(
+                "contact_not_found",
+                JSONObject().apply {
+                    put("action", action)
+                    put("query", raw)
+                }.toString()
+            )
+            return false
+        }
+
+        if (matches.size == 1) {
+            val first = matches[0]
+            val number = first.optString("number", "")
+            val name = first.optString("name", raw)
+            return if (action == "sms") {
+                performDirectSms(number, smsBody, name)
+            } else {
+                performDirectCall(number, name)
+            }
+        }
+
+        emitEventToWeb(
+            "contact_disambiguation",
+            JSONObject().apply {
+                put("action", action)
+                put("query", raw)
+                if (smsBody.isNotEmpty()) put("smsBody", smsBody)
+                put("matches", JSONArray(matches))
+            }.toString()
+        )
+        return true
+    }
+
+    private fun queryInstalledAppsJsonArray(): JSONArray {
+        val arr = JSONArray()
+        try {
+            val pm = packageManager
+            val launchIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolveList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launchIntent, 0)
+            }
+
+            val seen = mutableSetOf<String>()
+            for (info in resolveList) {
+                val pkg = info.activityInfo?.packageName ?: continue
+                if (pkg == packageName || !seen.add(pkg)) continue
+                val label = info.loadLabel(pm)?.toString() ?: pkg
+                arr.put(
+                    JSONObject().apply {
+                        put("id", pkg)
+                        put("packageName", pkg)
+                        put("name", label)
+                        put("enabled", false)
+                    }
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return arr
+    }
+
+    private fun drawableToBase64Png(drawable: Drawable): String? {
+        return try {
+            val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                drawable.bitmap
+            } else {
+                val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 72
+                val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 72
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                bmp
+            }
+            val scaled = Bitmap.createScaledBitmap(bitmap, 72, 72, true)
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.PNG, 85, out)
+            "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // =========================================================
     // ĐĂNG KÝ CALLBACK SERVICE
     // =========================================================
 
@@ -342,6 +606,7 @@ class MainActivity : BridgeActivity() {
                         .put("sender", sender)
                         .put("rawContent", rawContent)
                         .put("spokenPrompt", spokenPrompt)
+                        .put("alreadySpokenByNative", true)
                         .toString()
 
                     emitEventToWeb("notification_received", payload)
@@ -457,9 +722,7 @@ class MainActivity : BridgeActivity() {
                 }
 
                 if (enabled) {
-                    if (hasMicrophonePermission()) {
-                        startForegroundServiceSafely(fgIntent)
-                    }
+                    startForegroundServiceSafely(fgIntent)
                 } else {
                     try {
                         stopService(fgIntent)
@@ -476,6 +739,7 @@ class MainActivity : BridgeActivity() {
                     }
                     try {
                         ttsEngine?.stop()
+                        emitEventToWeb("tts_ended", "{}")
                     } catch (_: Exception) {
                     }
                 }
@@ -592,10 +856,19 @@ class MainActivity : BridgeActivity() {
             rate: Float,
             pitch: Float,
             volume: Float
-        ) {
-            try {
-                ttsEngine?.speak(text, rate, pitch, volume)
+        ): Boolean {
+            return try {
+                val engine = ttsEngine ?: AssistantTtsEngine.getInstance(applicationContext).also {
+                    ttsEngine = it
+                }
+                engine.speak(text, rate, pitch, volume)
+                mainHandler.postDelayed({
+                    emitEventToWeb("tts_ended", "{}")
+                }, (text.length * 65L).coerceIn(800L, 12000L))
+                true
             } catch (_: Exception) {
+                emitEventToWeb("tts_ended", "{}")
+                false
             }
         }
 
@@ -603,6 +876,7 @@ class MainActivity : BridgeActivity() {
         fun stopSpeaking() {
             try {
                 ttsEngine?.stop()
+                emitEventToWeb("tts_ended", "{}")
             } catch (_: Exception) {
             }
         }
@@ -632,41 +906,43 @@ class MainActivity : BridgeActivity() {
 
         @JavascriptInterface
         fun callContact(contactOrNumber: String): Boolean {
-            return try {
-                val digitsOnly = contactOrNumber.replace(Regex("[^0-9+]"), "")
-
-                if (digitsOnly.length >= 3) {
-                    val hasCallPerm = ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        Manifest.permission.CALL_PHONE
-                    ) == PackageManager.PERMISSION_GRANTED
-
-                    val action = if (hasCallPerm) {
-                        Intent.ACTION_CALL
-                    } else {
-                        Intent.ACTION_DIAL
-                    }
-
-                    startActivity(
-                        Intent(
-                            action,
-                            Uri.parse("tel:$digitsOnly")
-                        ).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                    true
-                } else {
-                    startActivity(
-                        Intent(Intent.ACTION_DIAL).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                    true
-                }
-            } catch (_: Exception) {
-                false
+            var ok = false
+            runOnUiUnit {
+                ok = handleContactIntent("call", contactOrNumber)
             }
+            return ok
+        }
+
+        @JavascriptInterface
+        fun callDirectNumber(phoneNumber: String, displayName: String? = null): Boolean {
+            var ok = false
+            runOnUiUnit {
+                ok = performDirectCall(phoneNumber, displayName)
+            }
+            return ok
+        }
+
+        @JavascriptInterface
+        fun sendSms(recipientOrNumber: String, body: String): Boolean {
+            var ok = false
+            runOnUiUnit {
+                ok = handleContactIntent("sms", recipientOrNumber, body)
+            }
+            return ok
+        }
+
+        @JavascriptInterface
+        fun sendSmsDirect(phoneNumber: String, body: String, displayName: String? = null): Boolean {
+            var ok = false
+            runOnUiUnit {
+                ok = performDirectSms(phoneNumber, body, displayName)
+            }
+            return ok
+        }
+
+        @JavascriptInterface
+        fun searchContactsJson(query: String): String {
+            return JSONArray(queryContactsByName(query)).toString()
         }
 
         @JavascriptInterface
@@ -751,6 +1027,14 @@ class MainActivity : BridgeActivity() {
                             )
                         }
 
+                        "contacts" -> {
+                            ActivityCompat.requestPermissions(
+                                this@MainActivity,
+                                arrayOf(Manifest.permission.READ_CONTACTS),
+                                1004
+                            )
+                        }
+
                         "notificationAccess" -> {
                             startActivity(
                                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
@@ -784,6 +1068,7 @@ class MainActivity : BridgeActivity() {
                                 Manifest.permission.RECORD_AUDIO,
                                 Manifest.permission.CAMERA,
                                 Manifest.permission.CALL_PHONE,
+                                Manifest.permission.READ_CONTACTS,
                                 Manifest.permission.ACCESS_FINE_LOCATION
                             )
 
@@ -800,6 +1085,132 @@ class MainActivity : BridgeActivity() {
                     }
                 } catch (_: Exception) {
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun getPermissionStatusJson(): String {
+            val mic = hasMicrophonePermission()
+            val loc = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val contacts = hasContactsPermission()
+            val overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Settings.canDrawOverlays(this@MainActivity)
+            } else {
+                true
+            }
+            val notifEnabled = try {
+                val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+                !flat.isNullOrEmpty() && flat.contains(packageName)
+            } catch (_: Exception) {
+                false
+            }
+
+            return JSONObject().apply {
+                put("microphone", mic)
+                put("location", loc)
+                put("contacts", contacts)
+                put("lockScreenOverlay", overlay)
+                put("notificationAccess", notifEnabled)
+                put("backgroundService", true)
+                put("installedAppsQuery", true)
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun getInstalledAppsJson(): String {
+            return queryInstalledAppsJsonArray().toString()
+        }
+
+        @JavascriptInterface
+        fun requestInstalledAppsAsync() {
+            Thread {
+                try {
+                    val apps = queryInstalledAppsJsonArray()
+                    emitEventToWeb(
+                        "installed_apps_loaded",
+                        JSONObject().put("apps", apps).toString()
+                    )
+                } catch (_: Exception) {
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun getAppIcon(packageName: String): String {
+            return try {
+                val icon = packageManager.getApplicationIcon(packageName)
+                drawableToBase64Png(icon).orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun openYouTube(query: String): Boolean {
+            return try {
+                val q = query.trim()
+                val uri = if (q.isNotEmpty()) {
+                    Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q)}")
+                } else {
+                    Uri.parse("https://www.youtube.com")
+                }
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun openShoppingLink(url: String, preferShopee: Boolean): Boolean {
+            return openExternalUrl(url)
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(url: String): Boolean {
+            return try {
+                if (url.isBlank()) return false
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun openInAppBrowser(url: String, title: String = ""): Boolean {
+            return openExternalUrl(url)
+        }
+
+        @JavascriptInterface
+        fun showFloatingBubble(animated: Boolean, label: String = "") {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this@MainActivity)) {
+                    return
+                }
+                val intent = Intent(this@MainActivity, FloatingBubbleService::class.java).apply {
+                    putExtra("animated", animated)
+                    putExtra("label", label)
+                }
+                startForegroundServiceSafely(intent)
+            } catch (_: Exception) {
+            }
+        }
+
+        @JavascriptInterface
+        fun hideFloatingBubble() {
+            try {
+                stopService(Intent(this@MainActivity, FloatingBubbleService::class.java))
+            } catch (_: Exception) {
             }
         }
 
@@ -821,7 +1232,13 @@ class MainActivity : BridgeActivity() {
                         object : RecognitionListener {
                             override fun onReadyForSpeech(params: Bundle?) {}
                             override fun onBeginningOfSpeech() {}
-                            override fun onRmsChanged(rmsdB: Float) {}
+                            override fun onRmsChanged(rmsdB: Float) {
+                                val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                                emitEventToWeb(
+                                    "speech_level",
+                                    JSONObject().put("level", norm.toDouble()).toString()
+                                )
+                            }
                             override fun onBufferReceived(buffer: ByteArray?) {}
                             override fun onEndOfSpeech() {}
 
