@@ -36,7 +36,7 @@ jobs:
       - name: Install Node dependencies & Capacitor Android runtime
         run: |
           npm install --legacy-peer-deps
-          npm install --no-save @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
+          npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
 
       - name: Build web bundle (dist/)
         env:
