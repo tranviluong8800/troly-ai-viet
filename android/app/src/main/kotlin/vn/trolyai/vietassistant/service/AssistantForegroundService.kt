@@ -131,25 +131,16 @@ class AssistantForegroundService : Service(), SensorEventListener {
         if (!assistantEnabled || !wakeEnabled || isManuallyPaused) return false
         if (isInDeepSleepWindow()) return false
         if (faceDownSaver && isPocketOrFaceDown) return false
-        return ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun evaluateListeningState() {
-        if (shouldKeepListening()) {
-            resumeHotwordDetector()
-        } else {
-            pauseHotwordDetector()
-        }
+        if (shouldKeepListening()) resumeHotwordDetector() else pauseHotwordDetector()
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_PROXIMITY) {
-            val distance = event.values[0]
-            val maxRange = event.sensor.maximumRange
-            val nextFaceDown = distance < maxRange
+            val nextFaceDown = event.values[0] < event.sensor.maximumRange
             if (nextFaceDown != isPocketOrFaceDown) {
                 isPocketOrFaceDown = nextFaceDown
                 onProximityStateChanged?.invoke(isPocketOrFaceDown)
@@ -165,17 +156,14 @@ class AssistantForegroundService : Service(), SensorEventListener {
             try {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
-            } catch (_: Exception) {
-                // ignore
-            } finally {
+            } catch (_: Exception) {} finally {
                 speechRecognizer = null
             }
         }
     }
 
     private fun resumeHotwordDetector() {
-        if (isListeningActive) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        if (isListeningActive || !SpeechRecognizer.isRecognitionAvailable(this)) return
         isListeningActive = true
         mainHandler.removeCallbacks(restartRecognizerRunnable)
         mainHandler.post(restartRecognizerRunnable)
@@ -186,50 +174,35 @@ class AssistantForegroundService : Service(), SensorEventListener {
             pauseHotwordDetector()
             return
         }
-
         try {
             speechRecognizer?.destroy()
             val recognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext)
             speechRecognizer = recognizer
-
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-
                 override fun onError(error: Int) {
                     if (shouldKeepListening()) {
                         val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 550L
                         mainHandler.postDelayed(restartRecognizerRunnable, delay)
-                    } else {
-                        isListeningActive = false
-                    }
+                    } else isListeningActive = false
                 }
-
                 override fun onResults(results: Bundle?) {
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val text = matches?.firstOrNull()?.trim().orEmpty()
-                    if (text.isNotEmpty()) {
-                        handleRecognizedPhrase(text)
-                    }
-                    if (shouldKeepListening()) {
-                        mainHandler.postDelayed(restartRecognizerRunnable, 350L)
-                    } else {
-                        isListeningActive = false
-                    }
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    if (text.isNotEmpty()) handleRecognizedPhrase(text)
+                    if (shouldKeepListening()) mainHandler.postDelayed(restartRecognizerRunnable, 350L)
+                    else isListeningActive = false
                 }
-
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
             recognizer.startListening(intent)
@@ -249,19 +222,16 @@ class AssistantForegroundService : Service(), SensorEventListener {
             "^(?:$escapedCustom|hey\\s+$escapedName|này\\s+$escapedName|hey\\s+trợ\\s+lý|này\\s+trợ\\s+lý|trợ\\s+lý\\s+ơi)[,:\\s]*(.*)$",
             RegexOption.IGNORE_CASE
         )
-
         val match = wakeRegex.find(rawText.trim()) ?: return
         val trailingCommand = match.groupValues[1].trim()
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        val lockActivation = prefs.getBoolean("lock_screen_activation", true)
-        if (km.isKeyguardLocked && lockActivation) {
+        if (km.isKeyguardLocked && prefs.getBoolean("lock_screen_activation", true)) {
             wakeUpOverLockScreen(trailingCommand)
         } else if (trailingCommand.isNotEmpty()) {
             onWakeWordDetected?.invoke(trailingCommand)
         } else {
-            AssistantTtsEngine.getInstance(applicationContext)
-                .speakWithPreferences("Dạ, $assistantName đang nghe đây ạ.")
+            AssistantTtsEngine.getInstance(applicationContext).speakWithPreferences("Dạ, $assistantName đang nghe đây ạ.")
             onWakeWordDetected?.invoke("")
         }
     }
@@ -269,63 +239,34 @@ class AssistantForegroundService : Service(), SensorEventListener {
     private fun wakeUpOverLockScreen(commandText: String) {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         @Suppress("DEPRECATION")
-        val screenLock = pm.newWakeLock(
-            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-            "TroLyAI::ScreenWake"
-        )
+        val screenLock = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "TroLyAI::ScreenWake")
         screenLock.acquire(5_000L)
-
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(EXTRA_WAKE_COMMAND, commandText)
-        }
-        startActivity(launchIntent)
+        })
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         pauseHotwordDetector()
-        try {
-            sensorManager.unregisterListener(this)
-        } catch (_: Exception) {
-            // ignore
-        }
-        wakeLock?.let {
-            if (it.isHeld) {
-                it.release()
-            }
-        }
+        try { sensorManager.unregisterListener(this) } catch (_: Exception) {}
+        wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Dịch vụ nền Trợ Lý AI",
-                NotificationManager.IMPORTANCE_MIN
-            ).apply {
-                setShowBadge(false)
-            }
+            val channel = NotificationChannel(CHANNEL_ID, "Dịch vụ nền Trợ Lý AI", NotificationManager.IMPORTANCE_MIN)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
     private fun buildPersistentNotification(): Notification {
-        val openAppIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val openAppIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText("Đang lắng nghe từ đánh thức")
