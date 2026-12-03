@@ -177,6 +177,24 @@ class MainActivity : BridgeActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        try {
+            if (requestCode == PermissionHelper.REQUEST_CODE_CONTACTS_CALL ||
+                requestCode == 1004 ||
+                requestCode == 1003
+            ) {
+                val statusJson = PermissionHelper.getContactsCallPermissionStatusJson(applicationContext)
+                emitEventToWeb("contacts_call_permissions_updated", statusJson)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onDestroy() {
         try {
             activeSpeechRecognizer?.destroy()
@@ -697,6 +715,23 @@ class MainActivity : BridgeActivity() {
     // =========================================================
 
     inner class AssistantJsBridge {
+
+        @JavascriptInterface
+        fun getContactsCallPermissionStatus(): String {
+            return PermissionHelper.getContactsCallPermissionStatusJson(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun requestContactsCallPermissions() {
+            runOnUiThread {
+                PermissionHelper.requestContactsCallPermissions(this@MainActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppPermissionSettingsFromHelper() {
+            PermissionHelper.openAppPermissionSettings(applicationContext)
+        }
 
         @JavascriptInterface
         fun syncAssistantEnabled(enabled: Boolean) {
