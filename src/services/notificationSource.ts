@@ -13,9 +13,8 @@ export interface ProcessedNotificationEvent {
 
 /**
  * Notification data source & rule evaluator.
- * In web preview, exposes simulated incoming notification templates and evaluates
- * Android-equivalent filtering rules (Deep Sleep, App checkboxes, 24h grid, Quiet Hours, Privacy, Smart Filter).
- * On native Android, connect this directly to SmartNotificationListenerService events & RemoteInput replies.
+ * Matches both appId and Android packageName so real device notifications from
+ * Zalo, Facebook, Messenger, and any user/system app match cleanly.
  */
 export const notificationSource = {
   getInitialNotifications(): IncomingNotificationItem[] {
@@ -41,10 +40,13 @@ export const notificationSource = {
     rawContent: string;
     hour: number;
     settings: AssistantSettings;
+    fromNative?: boolean;
   }): ProcessedNotificationEvent {
-    const { appId, appName, sender, rawContent, hour, settings } = params;
-    const appConfig = settings.installedApps.find((a) => a.id === appId);
-    const isHourAllowed = settings.allowedHours[hour];
+    const { appId, appName, sender, rawContent, hour, settings, fromNative } = params;
+    const appConfig = settings.installedApps.find(
+      (a) => a.id === appId || a.packageName === appId
+    );
+    const isHourAllowed = settings.allowedHours[hour] ?? true;
     const isQuietTime =
       settings.quietTimerEnabled &&
       (settings.quietStartHour <= settings.quietEndHour
@@ -52,18 +54,20 @@ export const notificationSource = {
         : hour >= settings.quietStartHour || hour <= settings.quietEndHour);
 
     let skipReason: string | undefined;
-    if (!settings.assistantEnabled) {
-      skipReason = "Trợ lý đang TẮT trong Cài đặt nhanh";
-    } else if (this.isHourInDeepSleep(settings, hour)) {
-      skipReason = `Đang trong giờ Ngủ sâu (${String(settings.deepSleepStartHour).padStart(2, "0")}h–${String(settings.deepSleepEndHour).padStart(2, "0")}h)`;
-    } else if (!settings.notificationReaderEnabled) {
-      skipReason = "Đọc thông báo đang tắt";
-    } else if (!appConfig?.enabled) {
-      skipReason = `${appName} chưa được tích chọn`;
-    } else if (!isHourAllowed) {
-      skipReason = `Khung ${String(hour).padStart(2, "0")}h chưa được tích`;
-    } else if (isQuietTime) {
-      skipReason = "Đang trong giờ im lặng";
+    if (!fromNative) {
+      if (!settings.assistantEnabled) {
+        skipReason = "Trợ lý đang TẮT trong Cài đặt nhanh";
+      } else if (this.isHourInDeepSleep(settings, hour)) {
+        skipReason = `Đang trong giờ Ngủ sâu (${String(settings.deepSleepStartHour).padStart(2, "0")}h–${String(settings.deepSleepEndHour).padStart(2, "0")}h)`;
+      } else if (!settings.notificationReaderEnabled) {
+        skipReason = "Đọc thông báo đang tắt";
+      } else if (!appConfig?.enabled) {
+        skipReason = `${appName} chưa được tích chọn`;
+      } else if (!isHourAllowed) {
+        skipReason = `Khung ${String(hour).padStart(2, "0")}h chưa được tích`;
+      } else if (isQuietTime) {
+        skipReason = "Đang trong giờ im lặng";
+      }
     }
 
     const filterRes = normalizeVietnameseForSpeech(rawContent, settings.smartFilter, sender);
@@ -75,7 +79,7 @@ export const notificationSource = {
         : `Thông báo từ ${appName} của ${sender}: ${filterRes.spokenText}`;
 
     const notification: IncomingNotificationItem = {
-      id: `notif-${Date.now()}`,
+      id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       appId,
       appName,
       sender,
