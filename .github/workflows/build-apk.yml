@@ -44,6 +44,7 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "17"
+          cache: "gradle"
 
       - name: Configure Android SDK environment
         run: |
@@ -111,13 +112,25 @@ jobs:
           cd android
           REQUESTED_TYPE="${{ inputs.build_type }}"
           if [ "$REQUESTED_TYPE" = "debug" ]; then
-            ./gradlew assembleDebug --stacktrace
+            GRADLE_TASK="assembleDebug"
           elif [ "${{ env.HAS_RELEASE_KEYSTORE }}" = "true" ]; then
-            ./gradlew assembleRelease --stacktrace
+            GRADLE_TASK="assembleRelease"
           else
             echo "Chua du 4 secret keystore -> build assembleDebug de co chu ky cai dat duoc."
-            ./gradlew assembleDebug --stacktrace
+            GRADLE_TASK="assembleDebug"
           fi
+
+          MAX_ATTEMPTS=3
+          ATTEMPT=1
+          until ./gradlew "$GRADLE_TASK" --no-daemon; do
+            if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+              echo "Gradle build failed after $MAX_ATTEMPTS attempts."
+              exit 1
+            fi
+            echo "Gradle gặp lỗi tải/mạng (lần $ATTEMPT/$MAX_ATTEMPTS), thử lại sau 15s..."
+            ATTEMPT=$((ATTEMPT + 1))
+            sleep 15
+          done
 
       - name: Locate built APK
         id: apk
