@@ -196,13 +196,20 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onDestroy() {
+        releaseSpeechRecognizer()
+        super.onDestroy()
+    }
+
+    private fun releaseSpeechRecognizer() {
         try {
-            activeSpeechRecognizer?.destroy()
-            activeSpeechRecognizer = null
+            activeSpeechRecognizer?.cancel()
         } catch (_: Exception) {
         }
-
-        super.onDestroy()
+        try {
+            activeSpeechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        activeSpeechRecognizer = null
     }
 
     // =========================================================
@@ -1258,7 +1265,13 @@ class MainActivity : BridgeActivity() {
 
             mainHandler.post {
                 try {
-                    activeSpeechRecognizer?.destroy()
+                    if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                        releaseSpeechRecognizer()
+                        emitEventToWeb("speech_error", "{}")
+                        return@post
+                    }
+
+                    releaseSpeechRecognizer()
 
                     val rec = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
                     activeSpeechRecognizer = rec
@@ -1278,6 +1291,7 @@ class MainActivity : BridgeActivity() {
                             override fun onEndOfSpeech() {}
 
                             override fun onError(error: Int) {
+                                releaseSpeechRecognizer()
                                 emitEventToWeb("speech_error", "{}")
                             }
 
@@ -1300,6 +1314,8 @@ class MainActivity : BridgeActivity() {
                                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                     ?.firstOrNull()
                                     .orEmpty()
+
+                                releaseSpeechRecognizer()
 
                                 if (txt.isNotEmpty()) {
                                     emitEventToWeb(
@@ -1326,6 +1342,7 @@ class MainActivity : BridgeActivity() {
 
                     rec.startListening(speechIntent)
                 } catch (_: Exception) {
+                    releaseSpeechRecognizer()
                     emitEventToWeb("speech_error", "{}")
                 }
             }
