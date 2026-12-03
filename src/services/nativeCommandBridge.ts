@@ -1,20 +1,41 @@
-import { AssistantSettings, PermissionState, ReminderItem } from "../types/assistant";
+import {
+  AssistantSettings,
+  ContactDisambiguationRequest,
+  ContactMatch,
+  InstalledAppConfig,
+  PermissionState,
+  ReminderItem,
+} from "../types/assistant";
 import { audioEngine } from "../utils/audioEngine";
 
 export interface AndroidAssistantNativeBridge {
   syncAssistantEnabled?: (enabled: boolean) => void;
   syncSettingsJson?: (json: string) => void;
   callContact?: (contactOrNumber: string) => boolean;
+  callDirectNumber?: (phoneNumber: string, displayName?: string) => boolean;
+  sendSms?: (recipientOrNumber: string, body: string) => boolean;
+  sendSmsDirect?: (phoneNumber: string, body: string, displayName?: string) => boolean;
+  searchContactsJson?: (query: string) => string;
   setFlashlight?: (enabled: boolean) => boolean;
   controlMedia?: (action: "play" | "pause") => void;
   setReminder?: (time: string, text: string) => boolean;
   setVolumes?: (assistantPercent: number, mediaPercent: number, autoDuck: boolean) => void;
   sendNotificationReply?: (packageOrAppId: string, replyText: string) => boolean;
   requestPermission?: (permKey: string) => void;
+  getPermissionStatusJson?: () => string;
+  getInstalledAppsJson?: () => string;
+  requestInstalledAppsAsync?: () => void;
+  getAppIcon?: (packageName: string) => string;
   startListening?: () => boolean;
   stopListening?: () => void;
-  speak?: (text: string, rate: number, pitch: number, volume: number) => void;
+  speak?: (text: string, rate: number, pitch: number, volume: number) => boolean | void;
   stopSpeaking?: () => void;
+  openYouTube?: (query: string) => boolean;
+  openShoppingLink?: (url: string, preferShopee: boolean) => boolean;
+  openExternalUrl?: (url: string) => boolean;
+  openInAppBrowser?: (url: string, title?: string) => boolean;
+  showFloatingBubble?: (animated: boolean, label?: string) => void;
+  hideFloatingBubble?: () => void;
 }
 
 export interface NativeCommandDispatchContext {
@@ -28,6 +49,8 @@ export interface NativeCommandDispatchContext {
   setScreenModeDriving: () => void;
   updateAssistantVolume: (nextVol: number) => void;
   onReplyNotification?: (replyText: string) => void;
+  onYouTubeOpened?: (songQuery: string, url: string, launchedNative: boolean) => void;
+  onSmsPrepared?: (recipient: string, body: string) => void;
 }
 
 export interface NativeBridgeEventHandlers {
@@ -38,12 +61,22 @@ export interface NativeBridgeEventHandlers {
     appName: string;
     sender: string;
     rawContent: string;
+    alreadySpokenByNative?: boolean;
   }) => void;
   onProximityChanged?: (faceDown: boolean) => void;
   onFlashlightChanged?: (enabled: boolean) => void;
   onSpeechInterim?: (text: string) => void;
   onSpeechFinal?: (text: string) => void;
-  onSpeechError?: () => void;
+  onSpeechLevel?: (level: number) => void;
+  onSpeechError?: (message?: string) => void;
+  onTtsEnded?: () => void;
+  onInstalledAppsLoaded?: (apps: InstalledAppConfig[]) => void;
+  onPermissionsUpdated?: (permissions: Partial<PermissionState>) => void;
+  onInAppBrowserClosed?: (url: string) => void;
+  onContactDisambiguation?: (request: ContactDisambiguationRequest) => void;
+  onContactNotFound?: (payload: { action: "call" | "sms"; query: string }) => void;
+  onContactPermissionNeeded?: (payload: { action: "call" | "sms"; query: string }) => void;
+  onContactActionExecuted?: (payload: { action: "call" | "sms"; name: string; number: string; body?: string }) => void;
 }
 
 function getNativeBridge(): AndroidAssistantNativeBridge | null {
@@ -118,10 +151,54 @@ export const nativeCommandBridge = {
     }
   },
 
+  getInstalledApps(): InstalledAppConfig[] {
+    const bridge = getNativeBridge();
+    if (!bridge?.getInstalledAppsJson) return [];
+    try {
+      const jsonStr = bridge.getInstalledAppsJson();
+      const parsed = JSON.parse(jsonStr);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  requestInstalledAppsAsync(): void {
+    try {
+      getNativeBridge()?.requestInstalledAppsAsync?.();
+    } catch {
+      // ignore
+    }
+  },
+
+  getAppIconDataUrl(packageName: string): string | undefined {
+    try {
+      const data = getNativeBridge()?.getAppIcon?.(packageName);
+      return data && data.startsWith("data:image/") ? data : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+
+  getPermissionStatus(): Partial<PermissionState> | null {
+    const bridge = getNativeBridge();
+    if (!bridge?.getPermissionStatusJson) return null;
+    try {
+      const jsonStr = bridge.getPermissionStatusJson();
+      return JSON.parse(jsonStr) as Partial<PermissionState>;
+    } catch {
+      return null;
+    }
+  },
+
   syncVolumes(assistantVolume: number, mediaVolume: number, autoDuckMusic: boolean): void {
-    audioEngine.setAssistantVolume(assistantVolume);
-    audioEngine.setMediaVolume(mediaVolume);
-    audioEngine.setAutoDuck(autoDuckMusic);
+    try {
+      audioEngine.setAssistantVolume(assistantVolume);
+      audioEngine.setMediaVolume(mediaVolume);
+      audioEngine.setAutoDuck(autoDuckMusic);
+    } catch {
+      // ignore
+    }
     try {
       getNativeBridge()?.setVolumes?.(assistantVolume, mediaVolume, autoDuckMusic);
     } catch {
@@ -131,14 +208,22 @@ export const nativeCommandBridge = {
 
   setMusicPlayback(playing: boolean): void {
     if (playing) {
-      audioEngine.startBackgroundMusic();
+      try {
+        audioEngine.startBackgroundMusic();
+      } catch {
+        // ignore
+      }
       try {
         getNativeBridge()?.controlMedia?.("play");
       } catch {
         // ignore
       }
     } else {
-      audioEngine.stopBackgroundMusic();
+      try {
+        audioEngine.stopBackgroundMusic();
+      } catch {
+        // ignore
+      }
       try {
         getNativeBridge()?.controlMedia?.("pause");
       } catch {
@@ -155,11 +240,72 @@ export const nativeCommandBridge = {
     }
   },
 
-  callContact(contactName: string): void {
+  callContact(contactName: string): boolean {
     try {
-      getNativeBridge()?.callContact?.(contactName);
+      return Boolean(getNativeBridge()?.callContact?.(contactName));
+    } catch {
+      return false;
+    }
+  },
+
+  callDirectNumber(phoneNumber: string, displayName?: string): boolean {
+    try {
+      return Boolean(getNativeBridge()?.callDirectNumber?.(phoneNumber, displayName || phoneNumber));
+    } catch {
+      return false;
+    }
+  },
+
+  sendSms(recipientOrName: string, body: string): boolean {
+    try {
+      return Boolean(getNativeBridge()?.sendSms?.(recipientOrName, body));
+    } catch {
+      return false;
+    }
+  },
+
+  sendSmsDirect(phoneNumber: string, body: string, displayName?: string): boolean {
+    try {
+      return Boolean(
+        getNativeBridge()?.sendSmsDirect?.(phoneNumber, body, displayName || phoneNumber)
+      );
+    } catch {
+      return false;
+    }
+  },
+
+  searchContacts(query: string): ContactMatch[] {
+    try {
+      const jsonStr = getNativeBridge()?.searchContactsJson?.(query);
+      if (!jsonStr) return [];
+      const parsed = JSON.parse(jsonStr);
+      return Array.isArray(parsed) ? (parsed as ContactMatch[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  showFloatingBubble(animated = true, label?: string): void {
+    try {
+      getNativeBridge()?.showFloatingBubble?.(animated, label);
     } catch {
       // ignore
+    }
+  },
+
+  hideFloatingBubble(): void {
+    try {
+      getNativeBridge()?.hideFloatingBubble?.();
+    } catch {
+      // ignore
+    }
+  },
+
+  openInAppBrowser(url: string, title?: string): boolean {
+    try {
+      return Boolean(getNativeBridge()?.openInAppBrowser?.(url, title || ""));
+    } catch {
+      return false;
     }
   },
 
@@ -187,13 +333,46 @@ export const nativeCommandBridge = {
     }
   },
 
+  openYouTube(query: string): boolean {
+    try {
+      return Boolean(getNativeBridge()?.openYouTube?.(query));
+    } catch {
+      return false;
+    }
+  },
+
+  openShoppingLink(url: string, preferShopee = false): boolean {
+    try {
+      const bridge = getNativeBridge();
+      if (bridge?.openShoppingLink) {
+        return Boolean(bridge.openShoppingLink(url, preferShopee));
+      }
+      if (bridge?.openExternalUrl) {
+        return Boolean(bridge.openExternalUrl(url));
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  },
+
+  openExternalUrl(url: string): boolean {
+    try {
+      return Boolean(getNativeBridge()?.openExternalUrl?.(url));
+    } catch {
+      return false;
+    }
+  },
+
   dispatchIntent(
     intent: string,
     intentData: {
       contactName?: string;
+      smsBody?: string;
       reminderTime?: string;
       reminderText?: string;
       volumeLevel?: number;
+      songQuery?: string;
       replyText?: string;
     },
     effectiveQuery: string,
@@ -202,9 +381,28 @@ export const nativeCommandBridge = {
     const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 
     switch (intent) {
+      case "open_youtube": {
+        const cleanQuery = (intentData.songQuery ?? "").trim();
+        const ytUrl = cleanQuery
+          ? `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`
+          : "https://www.youtube.com";
+        const launched = this.openYouTube(cleanQuery);
+        ctx.onYouTubeOpened?.(cleanQuery, ytUrl, launched);
+        break;
+      }
       case "play_music": {
-        this.setMusicPlayback(true);
-        ctx.setMusicPlaying(true);
+        const songQuery = (intentData.songQuery ?? "").trim();
+        if (
+          songQuery &&
+          !["mở nhạc", "phát nhạc", "nghe nhạc", "bật nhạc"].includes(songQuery.toLowerCase())
+        ) {
+          const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(songQuery)}`;
+          const launched = this.openYouTube(songQuery);
+          ctx.onYouTubeOpened?.(songQuery, ytUrl, launched);
+        } else {
+          this.setMusicPlayback(true);
+          ctx.setMusicPlaying(true);
+        }
         break;
       }
       case "stop_music": {
@@ -224,8 +422,17 @@ export const nativeCommandBridge = {
       }
       case "call_contact": {
         const contact = intentData.contactName || "Mẹ";
-        this.callContact(contact);
-        ctx.setActiveCallContact(contact);
+        const started = this.callContact(contact);
+        if (started || !this.isNativeAndroid()) {
+          ctx.setActiveCallContact(contact);
+        }
+        break;
+      }
+      case "send_sms": {
+        const recipient = intentData.contactName || "";
+        const body = intentData.smsBody || "";
+        this.sendSms(recipient, body);
+        ctx.onSmsPrepared?.(recipient, body);
         break;
       }
       case "set_reminder": {
@@ -297,10 +504,11 @@ export const nativeCommandBridge = {
         handlers.onWakeCommand?.(data.text);
       } else if (eventName === "notification_received") {
         handlers.onIncomingNotification?.({
-          appId: String(data.appId || "zalo"),
+          appId: String(data.appId || "com.zing.zalo"),
           appName: String(data.appName || "Zalo"),
           sender: String(data.sender || "Thông báo"),
           rawContent: String(data.rawContent || ""),
+          alreadySpokenByNative: Boolean(data.alreadySpokenByNative ?? true),
         });
       } else if (eventName === "proximity_changed" && typeof data.faceDown === "boolean") {
         handlers.onProximityChanged?.(data.faceDown);
@@ -310,8 +518,42 @@ export const nativeCommandBridge = {
         handlers.onSpeechInterim?.(data.text);
       } else if (eventName === "speech_final" && typeof data.text === "string") {
         handlers.onSpeechFinal?.(data.text);
+      } else if (eventName === "speech_level" && typeof data.level === "number") {
+        handlers.onSpeechLevel?.(data.level);
       } else if (eventName === "speech_error") {
-        handlers.onSpeechError?.();
+        handlers.onSpeechError?.(typeof data.message === "string" ? data.message : undefined);
+      } else if (eventName === "tts_ended") {
+        handlers.onTtsEnded?.();
+      } else if (eventName === "installed_apps_loaded" && Array.isArray(data.apps)) {
+        handlers.onInstalledAppsLoaded?.(data.apps as InstalledAppConfig[]);
+      } else if (eventName === "permissions_updated") {
+        handlers.onPermissionsUpdated?.(data as Partial<PermissionState>);
+      } else if (eventName === "in_app_browser_closed") {
+        handlers.onInAppBrowserClosed?.(String(data.url || ""));
+      } else if (eventName === "contact_disambiguation" && Array.isArray(data.matches)) {
+        handlers.onContactDisambiguation?.({
+          action: data.action === "sms" ? "sms" : "call",
+          query: String(data.query || ""),
+          smsBody: typeof data.smsBody === "string" ? data.smsBody : undefined,
+          matches: data.matches as ContactMatch[],
+        });
+      } else if (eventName === "contact_not_found") {
+        handlers.onContactNotFound?.({
+          action: data.action === "sms" ? "sms" : "call",
+          query: String(data.query || ""),
+        });
+      } else if (eventName === "contact_permission_needed") {
+        handlers.onContactPermissionNeeded?.({
+          action: data.action === "sms" ? "sms" : "call",
+          query: String(data.query || ""),
+        });
+      } else if (eventName === "contact_action_executed") {
+        handlers.onContactActionExecuted?.({
+          action: data.action === "sms" ? "sms" : "call",
+          name: String(data.name || ""),
+          number: String(data.number || ""),
+          body: typeof data.body === "string" ? data.body : undefined,
+        });
       }
     };
 
