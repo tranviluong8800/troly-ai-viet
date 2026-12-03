@@ -2,15 +2,21 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
   workflow_dispatch:
     inputs:
-      vite_api_base_url:
-        description: "Optional backend API origin (e.g. https://your-backend.run.app)"
+      build_type:
+        description: "Build variant (release or debug)"
         required: false
-        default: ""
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -20,61 +26,101 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
+          cache: "npm"
 
-      - name: Install Node dependencies & Capacitor Android runtime
-        run: |
-          npm install --legacy-peer-deps
-          npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
-
-      - name: Build web bundle (dist/)
-        env:
-          VITE_API_BASE_URL: ${{ inputs.vite_api_base_url || vars.VITE_API_BASE_URL || '' }}
-        run: |
-          npm run build
-          test -f dist/index.html
-
-      - name: Ensure Android project & sync web assets
-        run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-          npx cap sync android
-
-      - name: Setup Java 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: "temurin"
+          java-version: "17"
 
-      - name: Configure Android SDK environment
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync Capacitor & Android project
         run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          printf "ANDROID_HOME=%s\n" "$SDK_ROOT" >> "$GITHUB_ENV"
-          printf "ANDROID_SDK_ROOT=%s\n" "$SDK_ROOT" >> "$GITHUB_ENV"
-          printf "%s/platform-tools\n" "$SDK_ROOT" >> "$GITHUB_PATH"
-          printf "%s/cmdline-tools/latest/bin\n" "$SDK_ROOT" >> "$GITHUB_PATH"
-          ls -la "$SDK_ROOT" || true
+          npm run build
+          if [ -f package.json ] && grep -q '"cap:sync"' package.json; then
+            npm run cap:sync
+          elif npx --no-install cap --version >/dev/null 2>&1; then
+            npx cap sync android
+          fi
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+      - name: Ensure Gradle wrapper is executable
+        run: |
+          chmod +x android/gradlew
+          sed -i 's/\r$//' android/gradlew
 
-      - name: Build Debug APK
-        working-directory: android
+      - name: Decode release keystore if configured
+        if: env.KEYSTORE_BASE64 != ''
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
+          echo "KEYSTORE_PATH=release-keystore.jks" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
 
-      - name: Upload Debug APK Artifact
+      - name: Compute next versionCode and versionName
+        id: version
+        run: |
+          RUN_NUM="${{ github.run_number }}"
+          NEXT_CODE=$((4 + RUN_NUM))
+          NEXT_NAME="1.0.$((3 + RUN_NUM))"
+          echo "code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$NEXT_NAME" >> "$GITHUB_OUTPUT"
+          echo "ANDROID_VERSION_CODE=$NEXT_CODE" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_NAME=$NEXT_NAME" >> "$GITHUB_ENV"
+          echo "Building APK versionName=$NEXT_NAME versionCode=$NEXT_CODE"
+
+      - name: Build APK with Gradle
+        run: |
+          cd android
+          if [ "${{ inputs.build_type }}" = "debug" ]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            ./gradlew assembleRelease --stacktrace
+          fi
+
+      - name: Locate built APK
+        id: apk
+        run: |
+          APK_PATH=$(find android/app/build/outputs/apk -type f -name "*.apk" | sort | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK found!"
+            exit 1
+          fi
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "Found APK at: $APK_PATH"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TroLyAIViet-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          name: tro-ly-ai-viet-v${{ steps.version.outputs.name }}-${{ github.run_number }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 14
+
+      - name: Publish GitHub Release with APK
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.name }}-build.${{ github.run_number }}
+          name: Trợ Lý AI Việt v${{ steps.version.outputs.name }} (Build ${{ github.run_number }})
+          body: |
+            Bản build tự động từ nhánh `main` (Run #${{ github.run_number }}).
+            - `versionName`: `${{ steps.version.outputs.name }}`
+            - `versionCode`: `${{ steps.version.outputs.code }}`
+          files: ${{ steps.apk.outputs.path }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           
