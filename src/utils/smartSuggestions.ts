@@ -12,8 +12,7 @@ export type SuggestionCategory =
   | "notification"
   | "weather"
   | "time"
-  | "device"
-  | "shopping";
+  | "device";
 
 export interface SmartSuggestionItem {
   id: string;
@@ -42,8 +41,6 @@ interface BuildSmartSuggestionsParams {
 }
 
 const TYPING_CATALOG: { keywords: string[]; command: string; badge: string }[] = [
-  { keywords: ["tìm link", "mua", "sản phẩm", "tai nghe", "shopee", "tiki", "lazada"], command: "Tìm link tai nghe bluetooth", badge: "Mua sắm" },
-  { keywords: ["tìm mua", "đồng hồ", "nồi chiên", "điện thoại", "giá"], command: "Tìm mua nồi chiên không dầu", badge: "Mua sắm" },
   { keywords: ["nhạc", "bài", "hát", "chill", "nghe"], command: "Mở nhạc", badge: "Âm thanh" },
   { keywords: ["tắt nhạc", "dừng nhạc", "im"], command: "Tắt nhạc", badge: "Âm thanh" },
   { keywords: ["đèn", "pin", "sáng", "tối"], command: "Bật đèn pin", badge: "Thiết bị" },
