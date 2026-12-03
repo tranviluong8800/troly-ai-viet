@@ -151,8 +151,6 @@ app.post("/api/assistant/chat", async (req, res) => {
       `  + "read_notifications": khi yêu cầu đọc thông báo mới.`,
       `  + "weather_forecast": khi hỏi thời tiết hôm nay, có mưa không, nhiệt độ ngoài trời.`,
       `  + "driving_mode": khi yêu cầu bật chế độ lái xe / rảnh tay.`,
-      `  + "search_product": khi người dùng nói hoặc gõ "tìm link ...", "tìm mua ...", "tìm sản phẩm ...", "kiếm link ...", "tra giá ..." hoặc muốn tìm mua một món đồ. Trích xuất productQuery là tên/từ khóa sản phẩm sạch.`,
-      `  + "open_web_url": khi người dùng yêu cầu mở một trang web hoặc link bán hàng cụ thể (trích xuất targetUrl).`,
       `  + "reply_notification": khi đang có câu hỏi chờ trả lời thông báo (pendingNotificationReply=${pendingNotificationReply}) và người dùng muốn gửi phản hồi cho ${pendingNotificationSender || "người gửi"}.`,
       `  + "read_full_message": khi người dùng nói "có", "nghe hết", "đọc hết đi" để nghe toàn bộ tin nhắn dài.`,
       `  + "chat": các câu hỏi thông thường, trò chuyện, tra cứu, viết nội dung.`,
@@ -188,7 +186,7 @@ app.post("/api/assistant/chat", async (req, res) => {
               intent: {
                 type: Type.STRING,
                 description:
-                  "Một trong các giá trị: chat, play_music, stop_music, flashlight_on, flashlight_off, call_contact, set_reminder, volume_up, volume_down, set_volume, read_notifications, weather_forecast, driving_mode, search_product, open_web_url, reply_notification, read_full_message",
+                  "Một trong các giá trị: chat, play_music, stop_music, flashlight_on, flashlight_off, call_contact, set_reminder, volume_up, volume_down, set_volume, read_notifications, weather_forecast, driving_mode, reply_notification, read_full_message",
               },
               contactName: {
                 type: Type.STRING,
@@ -209,14 +207,6 @@ app.post("/api/assistant/chat", async (req, res) => {
               songQuery: {
                 type: Type.STRING,
                 description: "Tên bài hát hoặc thể loại nhạc nếu có",
-              },
-              productQuery: {
-                type: Type.STRING,
-                description: "Từ khóa tên sản phẩm cần tìm mua nếu intent là search_product",
-              },
-              targetUrl: {
-                type: Type.STRING,
-                description: "URL trang web bán hàng nếu intent là open_web_url",
               },
               replyText: {
                 type: Type.STRING,
@@ -250,85 +240,12 @@ app.post("/api/assistant/chat", async (req, res) => {
         reminderText: parsed.reminderText,
         volumeLevel: parsed.volumeLevel,
         songQuery: parsed.songQuery,
-        productQuery: parsed.productQuery,
-        targetUrl: parsed.targetUrl,
         replyText: parsed.replyText,
       },
     });
   } catch (error: unknown) {
     console.error("Assistant chat error:", error);
     const errMsg = error instanceof Error ? error.message : "Lỗi xử lý trợ lý AI";
-    return res.status(500).json({ error: errMsg });
-  }
-});
-
-app.post("/api/assistant/product-search", async (req, res) => {
-  try {
-    const { query, region = "south", preferredStoreId } = req.body ?? {};
-    if (!query || typeof query !== "string" || !query.trim()) {
-      return res.status(400).json({ error: "Thiếu từ khóa tìm kiếm sản phẩm." });
-    }
-
-    const cleanQuery = query.trim();
-    const ai = getGeminiClient();
-    const regionHint = REGION_HINTS[region] || REGION_HINTS.south;
-
-    const systemInstruction = [
-      "Bạn là trợ lý mua sắm thông minh tại Việt Nam.",
-      regionHint,
-      `Người dùng muốn tìm link mua sản phẩm với từ khóa: "${cleanQuery}".`,
-      "Hãy đề xuất 4 lựa chọn tìm kiếm cụ thể nhất (các phiên bản, mẫu mã phổ biến hoặc từ khóa tối ưu theo nhu cầu) trên các sàn thương mại điện tử uy tín tại Việt Nam (storeId thuộc: shopee, tiki, lazada, tgdd, cellphones).",
-      preferredStoreId ? `Ưu tiên đưa gợi ý liên quan đến sàn "${preferredStoreId}" lên đầu.` : "",
-      "Không bịa đặt URL cụ thể hay mã ID sản phẩm giả; chỉ trả về từ khóa tìm kiếm tinh gọn (refinedKeyword), tên gợi ý (title), khoảng giá VNĐ tham khảo (priceHint) và mô tả ngắn (description).",
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const response = await withRetry(() =>
-      ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: `Gợi ý các lựa chọn sản phẩm và sàn mua sắm phù hợp cho từ khóa: "${cleanQuery}"`,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              summaryText: {
-                type: Type.STRING,
-                description: "Câu tóm tắt ngắn gọn tiếng Việt tự nhiên.",
-              },
-              suggestions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    storeId: { type: Type.STRING },
-                    priceHint: { type: Type.STRING },
-                    description: { type: Type.STRING },
-                    refinedKeyword: { type: Type.STRING },
-                  },
-                  required: ["title", "storeId", "priceHint", "description", "refinedKeyword"],
-                },
-              },
-            },
-            required: ["summaryText", "suggestions"],
-          },
-        },
-      })
-    );
-
-    const parsed = JSON.parse((response.text ?? "{}").trim());
-    return res.json({
-      query: cleanQuery,
-      summaryText: parsed.summaryText || `Đã tổng hợp gợi ý sản phẩm cho "${cleanQuery}".`,
-      suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 4) : [],
-    });
-  } catch (error: unknown) {
-    console.error("Product search error:", error);
-    const errMsg = error instanceof Error ? error.message : "Không thể gợi ý sản phẩm từ AI";
     return res.status(500).json({ error: errMsg });
   }
 });
