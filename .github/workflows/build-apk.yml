@@ -53,5 +53,28 @@ jobs:
       - name: Configure Android SDK environment
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV" echo "ANDROID_SDK_ROOT=$
+          printf "ANDROID_HOME=%s\n" "$SDK_ROOT" >> "$GITHUB_ENV"
+          printf "ANDROID_SDK_ROOT=%s\n" "$SDK_ROOT" >> "$GITHUB_ENV"
+          printf "%s/platform-tools\n" "$SDK_ROOT" >> "$GITHUB_PATH"
+          printf "%s/cmdline-tools/latest/bin\n" "$SDK_ROOT" >> "$GITHUB_PATH"
+          ls -la "$SDK_ROOT" || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        working-directory: android
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TroLyAIViet-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           
