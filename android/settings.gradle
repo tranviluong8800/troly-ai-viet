@@ -1,0 +1,6 @@
+rootProject.name = "TroLyAIViet"
+include ':app'
+
+if (file('capacitor.settings.gradle').exists()) {
+    apply from: 'capacitor.settings.gradle'
+}
