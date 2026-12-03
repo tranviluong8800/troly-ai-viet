@@ -46,24 +46,27 @@ class MainActivity : BridgeActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeSpeechRecognizer: SpeechRecognizer? = null
-    private lateinit var ttsEngine: AssistantTtsEngine
+    private var ttsEngine: AssistantTtsEngine? = null
 
     @Volatile
     private var isFlashlightOn = false
 
     private val tileStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AssistantQuickTileService.ACTION_ASSISTANT_STATE_CHANGED) {
-                val enabled = intent.getBooleanExtra(
-                    AssistantQuickTileService.EXTRA_ENABLED,
-                    true
-                )
+            try {
+                if (intent?.action == AssistantQuickTileService.ACTION_ASSISTANT_STATE_CHANGED) {
+                    val enabled = intent.getBooleanExtra(
+                        AssistantQuickTileService.EXTRA_ENABLED,
+                        true
+                    )
 
-                val payload = JSONObject()
-                    .put("enabled", enabled)
-                    .toString()
+                    val payload = JSONObject()
+                        .put("enabled", enabled)
+                        .toString()
 
-                emitEventToWeb("assistant_state_changed", payload)
+                    emitEventToWeb("assistant_state_changed", payload)
+                }
+            } catch (_: Exception) {
             }
         }
     }
@@ -73,33 +76,55 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
 
         configureLockScreenBehavior()
-        ttsEngine = AssistantTtsEngine.getInstance(applicationContext)
-        WeatherAlertWorker.schedulePeriodic(applicationContext)
 
-        bridge?.webView?.let { webView ->
-            webView.settings.javaScriptEnabled = true
-            webView.settings.domStorageEnabled = true
-            webView.settings.mediaPlaybackRequiresUserGesture = false
+        try {
+            ttsEngine = AssistantTtsEngine.getInstance(applicationContext)
+        } catch (_: Exception) {
+        }
 
-            // Cầu nối trợ lý chính
-            webView.addJavascriptInterface(
-                AssistantJsBridge(),
-                "AndroidAssistant"
-            )
+        try {
+            WeatherAlertWorker.schedulePeriodic(applicationContext)
+        } catch (_: Exception) {
+        }
 
-            // Cầu nối chức năng thiết bị
-            webView.addJavascriptInterface(
-                NativeAssistantBridge(),
-                "TroLyNative"
-            )
+        try {
+            bridge?.webView?.let { webView ->
+                webView.settings.javaScriptEnabled = true
+                webView.settings.domStorageEnabled = true
+                webView.settings.mediaPlaybackRequiresUserGesture = false
 
-            webView.webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest) {
-                    runOnUiThread {
-                        request.grant(request.resources)
+                webView.addJavascriptInterface(
+                    AssistantJsBridge(),
+                    "AndroidAssistant"
+                )
+
+                webView.addJavascriptInterface(
+                    NativeAssistantBridge(),
+                    "TroLyNative"
+                )
+
+                webView.webChromeClient = object : WebChromeClient() {
+                    override fun onPermissionRequest(request: PermissionRequest) {
+                        runOnUiThread {
+                            try {
+                                val supported = request.resources.filter { res ->
+                                    res == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                                        res == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                                        res == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                                }.toTypedArray()
+
+                                if (supported.isNotEmpty()) {
+                                    request.grant(supported)
+                                } else {
+                                    request.deny()
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
                     }
                 }
             }
+        } catch (_: Exception) {
         }
 
         registerServiceCallbacks()
@@ -109,19 +134,22 @@ class MainActivity : BridgeActivity() {
     override fun onStart() {
         super.onStart()
 
-        val filter = IntentFilter(
-            AssistantQuickTileService.ACTION_ASSISTANT_STATE_CHANGED
-        )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(
-                tileStateReceiver,
-                filter,
-                RECEIVER_NOT_EXPORTED
+        try {
+            val filter = IntentFilter(
+                AssistantQuickTileService.ACTION_ASSISTANT_STATE_CHANGED
             )
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(tileStateReceiver, filter)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(
+                    tileStateReceiver,
+                    filter,
+                    RECEIVER_NOT_EXPORTED
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(tileStateReceiver, filter)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -129,7 +157,6 @@ class MainActivity : BridgeActivity() {
         try {
             unregisterReceiver(tileStateReceiver)
         } catch (_: Exception) {
-            // Receiver chưa đăng ký hoặc đã được hủy
         }
 
         super.onStop()
@@ -146,7 +173,6 @@ class MainActivity : BridgeActivity() {
             activeSpeechRecognizer?.destroy()
             activeSpeechRecognizer = null
         } catch (_: Exception) {
-            // Bỏ qua lỗi giải phóng SpeechRecognizer
         }
 
         super.onDestroy()
@@ -157,22 +183,25 @@ class MainActivity : BridgeActivity() {
     // =========================================================
 
     private fun configureLockScreenBehavior() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
 
-            val km = getSystemService(
-                Context.KEYGUARD_SERVICE
-            ) as KeyguardManager
+                val km = getSystemService(
+                    Context.KEYGUARD_SERVICE
+                ) as? KeyguardManager
 
-            km.requestDismissKeyguard(this, null)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-            )
+                km?.requestDismissKeyguard(this, null)
+            } else {
+                @Suppress("DEPRECATION")
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                        WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                )
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -211,33 +240,37 @@ class MainActivity : BridgeActivity() {
     // =========================================================
 
     private fun adjustMediaVolume(direction: Int): Int {
-        val audioManager = getSystemService(
-            Context.AUDIO_SERVICE
-        ) as AudioManager
+        return try {
+            val audioManager = getSystemService(
+                Context.AUDIO_SERVICE
+            ) as AudioManager
 
-        val flag = when (direction) {
-            1 -> AudioManager.ADJUST_RAISE
-            -1 -> AudioManager.ADJUST_LOWER
-            else -> AudioManager.ADJUST_SAME
-        }
+            val flag = when (direction) {
+                1 -> AudioManager.ADJUST_RAISE
+                -1 -> AudioManager.ADJUST_LOWER
+                else -> AudioManager.ADJUST_SAME
+            }
 
-        if (direction != 0) {
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                flag,
-                AudioManager.FLAG_SHOW_UI
+            if (direction != 0) {
+                audioManager.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    flag,
+                    AudioManager.FLAG_SHOW_UI
+                )
+            }
+
+            val current = audioManager.getStreamVolume(
+                AudioManager.STREAM_MUSIC
             )
+
+            val max = audioManager.getStreamMaxVolume(
+                AudioManager.STREAM_MUSIC
+            ).coerceAtLeast(1)
+
+            (current.toFloat() / max.toFloat() * 100).toInt()
+        } catch (_: Exception) {
+            0
         }
-
-        val current = audioManager.getStreamVolume(
-            AudioManager.STREAM_MUSIC
-        )
-
-        val max = audioManager.getStreamMaxVolume(
-            AudioManager.STREAM_MUSIC
-        ).coerceAtLeast(1)
-
-        return (current.toFloat() / max.toFloat() * 100).toInt()
     }
 
     // =========================================================
@@ -276,7 +309,6 @@ class MainActivity : BridgeActivity() {
                 }
             }
         } catch (_: Exception) {
-            // Bỏ qua nếu thiết bị không hỗ trợ rung
         }
     }
 
@@ -285,41 +317,44 @@ class MainActivity : BridgeActivity() {
     // =========================================================
 
     private fun registerServiceCallbacks() {
-        AssistantForegroundService.onWakeWordDetected = { cmd ->
-            val payload = JSONObject()
-                .put("text", cmd)
-                .toString()
-
-            emitEventToWeb("wake_command", payload)
-        }
-
-        AssistantForegroundService.onProximityStateChanged = { faceDown ->
-            val payload = JSONObject()
-                .put("faceDown", faceDown)
-                .toString()
-
-            emitEventToWeb("proximity_changed", payload)
-        }
-
-        SmartNotificationListenerService.onNotificationSpeakRequest =
-            { pkg, appName, sender, rawContent, spokenPrompt ->
+        try {
+            AssistantForegroundService.onWakeWordDetected = { cmd ->
                 val payload = JSONObject()
-                    .put("appId", pkg)
-                    .put("appName", appName)
-                    .put("sender", sender)
-                    .put("rawContent", rawContent)
-                    .put("spokenPrompt", spokenPrompt)
+                    .put("text", cmd)
                     .toString()
 
-                emitEventToWeb("notification_received", payload)
+                emitEventToWeb("wake_command", payload)
             }
 
-        WeatherAlertWorker.onSpeakWeatherAlert = { spokenText ->
-            val payload = JSONObject()
-                .put("text", spokenText)
-                .toString()
+            AssistantForegroundService.onProximityStateChanged = { faceDown ->
+                val payload = JSONObject()
+                    .put("faceDown", faceDown)
+                    .toString()
 
-            emitEventToWeb("weather_alert", payload)
+                emitEventToWeb("proximity_changed", payload)
+            }
+
+            SmartNotificationListenerService.onNotificationSpeakRequest =
+                { pkg, appName, sender, rawContent, spokenPrompt ->
+                    val payload = JSONObject()
+                        .put("appId", pkg)
+                        .put("appName", appName)
+                        .put("sender", sender)
+                        .put("rawContent", rawContent)
+                        .put("spokenPrompt", spokenPrompt)
+                        .toString()
+
+                    emitEventToWeb("notification_received", payload)
+                }
+
+            WeatherAlertWorker.onSpeakWeatherAlert = { spokenText ->
+                val payload = JSONObject()
+                    .put("text", spokenText)
+                    .toString()
+
+                emitEventToWeb("weather_alert", payload)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -328,21 +363,24 @@ class MainActivity : BridgeActivity() {
     // =========================================================
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val wakeCmd = intent?.getStringExtra(
-            AssistantForegroundService.EXTRA_WAKE_COMMAND
-        )
-
-        if (wakeCmd != null) {
-            val payload = JSONObject()
-                .put("text", wakeCmd)
-                .toString()
-
-            mainHandler.postDelayed(
-                {
-                    emitEventToWeb("wake_command", payload)
-                },
-                450L
+        try {
+            val wakeCmd = intent?.getStringExtra(
+                AssistantForegroundService.EXTRA_WAKE_COMMAND
             )
+
+            if (wakeCmd != null) {
+                val payload = JSONObject()
+                    .put("text", wakeCmd)
+                    .toString()
+
+                mainHandler.postDelayed(
+                    {
+                        emitEventToWeb("wake_command", payload)
+                    },
+                    450L
+                )
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -355,16 +393,37 @@ class MainActivity : BridgeActivity() {
         payloadJson: String
     ) {
         mainHandler.post {
-            val webView = bridge?.webView ?: return@post
+            try {
+                val webView = bridge?.webView ?: return@post
 
-            val safeName = JSONObject.quote(eventName)
-            val safePayload = JSONObject.quote(payloadJson)
+                val safeName = JSONObject.quote(eventName)
+                val safePayload = JSONObject.quote(payloadJson)
 
-            webView.evaluateJavascript(
-                "window.__onNativeAssistantEvent && " +
-                    "window.__onNativeAssistantEvent($safeName, $safePayload);",
-                null
-            )
+                webView.evaluateJavascript(
+                    "window.__onNativeAssistantEvent && " +
+                        "window.__onNativeAssistantEvent($safeName, $safePayload);",
+                    null
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun hasMicrophonePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun startForegroundServiceSafely(intent: Intent) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -376,47 +435,60 @@ class MainActivity : BridgeActivity() {
 
         @JavascriptInterface
         fun syncAssistantEnabled(enabled: Boolean) {
-            val prefs = getSharedPreferences(
-                "assistant_prefs",
-                MODE_PRIVATE
-            )
-
-            prefs.edit()
-                .putBoolean("assistant_enabled", enabled)
-                .apply()
-
-            val fgIntent = Intent(
-                this@MainActivity,
-                AssistantForegroundService::class.java
-            ).apply {
-                action = if (enabled) {
-                    AssistantForegroundService.ACTION_START
-                } else {
-                    AssistantForegroundService.ACTION_STOP
-                }
-            }
-
-            if (enabled) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(fgIntent)
-                } else {
-                    startService(fgIntent)
-                }
-            } else {
-                stopService(fgIntent)
-                stopService(
-                    Intent(
-                        this@MainActivity,
-                        FloatingBubbleService::class.java
-                    )
+            try {
+                val prefs = getSharedPreferences(
+                    "assistant_prefs",
+                    MODE_PRIVATE
                 )
-                ttsEngine.stop()
-            }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                AssistantQuickTileService.syncTileFromApp(
-                    this@MainActivity
-                )
+                prefs.edit()
+                    .putBoolean("assistant_enabled", enabled)
+                    .apply()
+
+                val fgIntent = Intent(
+                    this@MainActivity,
+                    AssistantForegroundService::class.java
+                ).apply {
+                    action = if (enabled) {
+                        AssistantForegroundService.ACTION_START
+                    } else {
+                        AssistantForegroundService.ACTION_STOP
+                    }
+                }
+
+                if (enabled) {
+                    if (hasMicrophonePermission()) {
+                        startForegroundServiceSafely(fgIntent)
+                    }
+                } else {
+                    try {
+                        stopService(fgIntent)
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        stopService(
+                            Intent(
+                                this@MainActivity,
+                                FloatingBubbleService::class.java
+                            )
+                        )
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        ttsEngine?.stop()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        AssistantQuickTileService.syncTileFromApp(
+                            this@MainActivity
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
             }
         }
 
@@ -498,7 +570,8 @@ class MainActivity : BridgeActivity() {
 
                 if (
                     obj.optBoolean("assistantEnabled", true) &&
-                    obj.optBoolean("backgroundListening", true)
+                    obj.optBoolean("backgroundListening", true) &&
+                    hasMicrophonePermission()
                 ) {
                     val fgIntent = Intent(
                         this@MainActivity,
@@ -507,14 +580,9 @@ class MainActivity : BridgeActivity() {
                         action = AssistantForegroundService.ACTION_REFRESH_STATE
                     }
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(fgIntent)
-                    } else {
-                        startService(fgIntent)
-                    }
+                    startForegroundServiceSafely(fgIntent)
                 }
             } catch (_: Exception) {
-                // JSON không hợp lệ
             }
         }
 
@@ -525,12 +593,18 @@ class MainActivity : BridgeActivity() {
             pitch: Float,
             volume: Float
         ) {
-            ttsEngine.speak(text, rate, pitch, volume)
+            try {
+                ttsEngine?.speak(text, rate, pitch, volume)
+            } catch (_: Exception) {
+            }
         }
 
         @JavascriptInterface
         fun stopSpeaking() {
-            ttsEngine.stop()
+            try {
+                ttsEngine?.stop()
+            } catch (_: Exception) {
+            }
         }
 
         @JavascriptInterface
@@ -539,9 +613,12 @@ class MainActivity : BridgeActivity() {
             mediaPercent: Int,
             autoDuck: Boolean
         ) {
-            ttsEngine.duckingManager.updateAssistantVolumePercent(assistantPercent)
-            ttsEngine.duckingManager.updateMediaVolumePercent(mediaPercent)
-            ttsEngine.duckingManager.autoDuckEnabled = autoDuck
+            try {
+                ttsEngine?.duckingManager?.updateAssistantVolumePercent(assistantPercent)
+                ttsEngine?.duckingManager?.updateMediaVolumePercent(mediaPercent)
+                ttsEngine?.duckingManager?.autoDuckEnabled = autoDuck
+            } catch (_: Exception) {
+            }
         }
 
         @JavascriptInterface
@@ -594,20 +671,23 @@ class MainActivity : BridgeActivity() {
 
         @JavascriptInterface
         fun controlMedia(action: String) {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            try {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-            val keyCode = if (action == "play") {
-                android.view.KeyEvent.KEYCODE_MEDIA_PLAY
-            } else {
-                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+                val keyCode = if (action == "play") {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+                } else {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+                }
+
+                am.dispatchMediaKeyEvent(
+                    android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+                )
+                am.dispatchMediaKeyEvent(
+                    android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+                )
+            } catch (_: Exception) {
             }
-
-            am.dispatchMediaKeyEvent(
-                android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
-            )
-            am.dispatchMediaKeyEvent(
-                android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
-            )
         }
 
         @JavascriptInterface
@@ -637,93 +717,95 @@ class MainActivity : BridgeActivity() {
             packageOrAppId: String,
             replyText: String
         ): Boolean {
-            return SmartNotificationListenerService.sendReplyForPackage(
-                packageOrAppId,
-                replyText
-            )
+            return try {
+                SmartNotificationListenerService.sendReplyForPackage(
+                    packageOrAppId,
+                    replyText
+                )
+            } catch (_: Exception) {
+                false
+            }
         }
 
         @JavascriptInterface
         fun requestPermission(permKey: String) {
             mainHandler.post {
-                when (permKey) {
-                    "microphone" -> {
-                        ActivityCompat.requestPermissions(
-                            this@MainActivity,
-                            arrayOf(Manifest.permission.RECORD_AUDIO),
-                            1001
-                        )
-                    }
+                try {
+                    when (permKey) {
+                        "microphone" -> {
+                            ActivityCompat.requestPermissions(
+                                this@MainActivity,
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                1001
+                            )
+                        }
 
-                    "location" -> {
-                        ActivityCompat.requestPermissions(
-                            this@MainActivity,
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            ),
-                            1002
-                        )
-                    }
+                        "location" -> {
+                            ActivityCompat.requestPermissions(
+                                this@MainActivity,
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                ),
+                                1002
+                            )
+                        }
 
-                    "notificationAccess" -> {
-                        startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                        )
-                    }
-
-                    "lockScreenOverlay" -> {
-                        if (
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                            !Settings.canDrawOverlays(this@MainActivity)
-                        ) {
+                        "notificationAccess" -> {
                             startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:$packageName")
+                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                            )
+                        }
+
+                        "lockScreenOverlay" -> {
+                            if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                                !Settings.canDrawOverlays(this@MainActivity)
+                            ) {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:$packageName")
+                                    )
                                 )
+                            }
+                        }
+
+                        "backgroundService" -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                startActivity(
+                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                )
+                            }
+                        }
+
+                        else -> {
+                            val perms = mutableListOf(
+                                Manifest.permission.RECORD_AUDIO,
+                                Manifest.permission.CAMERA,
+                                Manifest.permission.CALL_PHONE,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            )
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+
+                            ActivityCompat.requestPermissions(
+                                this@MainActivity,
+                                perms.toTypedArray(),
+                                1003
                             )
                         }
                     }
-
-                    "backgroundService" -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            startActivity(
-                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                            )
-                        }
-                    }
-
-                    else -> {
-                        val perms = mutableListOf(
-                            Manifest.permission.RECORD_AUDIO,
-                            Manifest.permission.CAMERA,
-                            Manifest.permission.CALL_PHONE,
-                            Manifest.permission.ACCESS_FINE_LOCATION
-                        )
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            perms.add(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-
-                        ActivityCompat.requestPermissions(
-                            this@MainActivity,
-                            perms.toTypedArray(),
-                            1003
-                        )
-                    }
+                } catch (_: Exception) {
                 }
             }
         }
 
         @JavascriptInterface
         fun startListening(): Boolean {
-            val hasMic = ContextCompat.checkSelfPermission(
-                this@MainActivity,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (!hasMic) {
+            if (!hasMicrophonePermission()) {
                 requestPermission("microphone")
                 return false
             }
@@ -805,7 +887,6 @@ class MainActivity : BridgeActivity() {
                 try {
                     activeSpeechRecognizer?.stopListening()
                 } catch (_: Exception) {
-                    // Không có phiên nhận diện đang chạy
                 }
             }
         }
@@ -854,20 +935,26 @@ class MainActivity : BridgeActivity() {
         @JavascriptInterface
         fun openNotificationListenerSettings() {
             mainHandler.post {
-                startActivity(
-                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                )
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    )
+                } catch (_: Exception) {
+                }
             }
         }
 
         @JavascriptInterface
         fun openOverlayPermissionSettings() {
             mainHandler.post {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-                startActivity(intent)
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                } catch (_: Exception) {
+                }
             }
         }
 
