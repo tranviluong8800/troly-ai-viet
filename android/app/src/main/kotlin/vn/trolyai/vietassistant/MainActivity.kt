@@ -701,7 +701,7 @@ class MainActivity : BridgeActivity() {
 
     private fun registerServiceCallbacks() {
         try {
-            AssistantForegroundService.onWakeWordDetected = { cmd ->
+            AssistantForegroundService.onWakeWordDetected = { cmd: String ->
                 val payload = JSONObject()
                     .put("text", cmd)
                     .toString()
@@ -709,7 +709,7 @@ class MainActivity : BridgeActivity() {
                 emitEventToWeb("wake_command", payload)
             }
 
-            AssistantForegroundService.onProximityStateChanged = { faceDown ->
+            AssistantForegroundService.onProximityStateChanged = { faceDown: Boolean ->
                 val payload = JSONObject()
                     .put("faceDown", faceDown)
                     .toString()
@@ -718,7 +718,7 @@ class MainActivity : BridgeActivity() {
             }
 
             SmartNotificationListenerService.onNotificationSpeakRequest =
-                { pkg, appName, sender, rawContent, spokenPrompt ->
+                { pkg: String, appName: String, sender: String, rawContent: String, spokenPrompt: String ->
                     val payload = JSONObject()
                         .put("appId", pkg)
                         .put("appName", appName)
@@ -731,7 +731,7 @@ class MainActivity : BridgeActivity() {
                     emitEventToWeb("notification_received", payload)
                 }
 
-            WeatherAlertWorker.onSpeakWeatherAlert = { spokenText ->
+            WeatherAlertWorker.onSpeakWeatherAlert = { spokenText: String ->
                 val payload = JSONObject()
                     .put("text", spokenText)
                     .toString()
@@ -877,12 +877,12 @@ class MainActivity : BridgeActivity() {
                 }
 
                 norm.contains("tang am luong") -> {
-                    volumeUp()
+                    adjustMediaVolume(1)
                     true
                 }
 
                 norm.contains("giam am luong") -> {
-                    volumeDown()
+                    adjustMediaVolume(-1)
                     true
                 }
 
@@ -1629,7 +1629,7 @@ class MainActivity : BridgeActivity() {
                     startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     )
-                } catch (_: Exception)
+                } catch (_: Exception) {
                 }
             }
         }
