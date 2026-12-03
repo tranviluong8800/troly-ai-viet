@@ -59,11 +59,10 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Sync Capacitor & Android project
+      - name: Sync Capacitor & Android project without wiping custom native code
         run: |
           npm run build
-          if [ ! -f "android/gradlew" ]; then
-            rm -rf android
+          if [ ! -d "android" ]; then
             npx --yes cap add android
           fi
           npx --yes cap sync android
