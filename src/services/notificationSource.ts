@@ -1,16 +1,13 @@
-import {
-  AssistantSettings,
-  IncomingNotificationItem,
-} from "../types/assistant";
+import { AssistantSettings, IncomingNotificationItem } from "../types/assistant";
 import { normalizeVietnameseForSpeech } from "../utils/vietnameseNormalizer";
 
-export interface ProcessNotificationParams {
+export interface NotificationSampleTemplate {
+  id: string;
+  label: string;
   appId: string;
   appName: string;
   sender: string;
   rawContent: string;
-  hour: number;
-  settings: AssistantSettings;
 }
 
 export interface ProcessedNotificationResult {
@@ -22,148 +19,151 @@ export interface ProcessedNotificationResult {
   awaitingFullConfirm: boolean;
 }
 
-export const notificationSource = {
-  getInitialNotifications(): IncomingNotificationItem[] {
-    return [
-      {
-        id: "notif-1",
-        appId: "zalo",
-        appName: "Zalo",
-        sender: "Anh Minh",
-        rawContent: "Chiều nay 5h đá bóng sân Tao Đàn nha, nhớ mang 250k tiền sân!",
-        normalizedContent:
-          "Zalo từ Anh Minh: Chiều nay 5h đá bóng sân Tao Đàn nha, nhớ mang hai trăm năm mươi nghìn đồng tiền sân!",
-        timestamp: "10:15",
-        hourOfDay: 10,
-      },
-      {
-        id: "notif-2",
-        appId: "sms",
-        appName: "Tin nhắn SMS",
-        sender: "Ngân hàng ACB",
-        rawContent: "Ma OTP xac thuc giao dich cua ban la 849201. Khong chia se ma nay.",
-        normalizedContent:
-          "Tin nhắn SMS từ Ngân hàng ACB: Mã xác thực giao dịch của bạn là tám bốn chín hai không một.",
-        timestamp: "09:42",
-        hourOfDay: 9,
-      },
-    ];
-  },
-
+class NotificationSource {
   isHourInDeepSleep(settings: AssistantSettings, hour: number): boolean {
     if (!settings.deepSleepEnabled) return false;
-    const start = settings.deepSleepStartHour;
-    const end = settings.deepSleepEndHour;
-    if (start === end) return true;
+    const start = settings.deepSleepStartHour % 24;
+    const end = settings.deepSleepEndHour % 24;
+    if (start === end) return false;
     if (start < end) {
       return hour >= start && hour < end;
     }
     return hour >= start || hour < end;
-  },
+  }
 
-  processIncomingNotification(params: ProcessNotificationParams): ProcessedNotificationResult {
+  isHourInQuietMode(settings: AssistantSettings, hour: number): boolean {
+    if (!settings.quietTimerEnabled) return false;
+    const start = settings.quietStartHour % 24;
+    const end = settings.quietEndHour % 24;
+    if (start === end) return false;
+    if (start < end) {
+      return hour >= start && hour < end;
+    }
+    return hour >= start || hour < end;
+  }
+
+  getSampleTemplates(): NotificationSampleTemplate[] {
+    return [
+      {
+        id: "tpl-zalo-money",
+        label: "Zalo: Tiền & SĐT",
+        appId: "zalo",
+        appName: "Zalo",
+        sender: "Anh Minh",
+        rawContent: "Đã chuyển 2.500.000đ, gọi 0901234567 khi nhận được nha 👍",
+      },
+      {
+        id: "tpl-bank-otp",
+        label: "Ngân hàng: Biến động & OTP",
+        appId: "bank",
+        appName: "Ngân hàng / Ví",
+        sender: "ACB Alert",
+        rawContent: "Biến động -1.250.000đ. Mã OTP là 482910, xem chi tiết tại https://example.com",
+      },
+      {
+        id: "tpl-msg-long",
+        label: "Messenger: Tin nhắn dài",
+        appId: "messenger",
+        appName: "Messenger",
+        sender: "Chị Lan",
+        rawContent:
+          "Hôm nay xưởng giao đủ hàng cho khách ở Bình Tân và Thủ Đức, nhớ kiểm tra lại phiếu xuất kho, hóa đơn VAT và báo lại cho chị trước 5 giờ chiều để kịp chốt sổ cuối ngày nhé.",
+      },
+    ];
+  }
+
+  getInitialNotifications(): IncomingNotificationItem[] {
+    return [
+      {
+        id: "notif-init-1",
+        appId: "zalo",
+        appName: "Zalo",
+        sender: "Khách hàng Ba",
+        rawContent: "Gửi mình báo giá máy xén và máy lạng da 1.800.000đ nha",
+        normalizedContent: "Zalo từ Khách hàng Ba: Gửi mình báo giá máy xén và máy lạng da 1 triệu 800 nghìn đồng nha",
+        timestamp: "09:15",
+        hour: 9,
+        wasRead: true,
+      },
+    ];
+  }
+
+  processIncomingNotification(params: {
+    appId: string;
+    appName: string;
+    sender: string;
+    rawContent: string;
+    hour: number;
+    settings: AssistantSettings;
+  }): ProcessedNotificationResult {
     const { appId, appName, sender, rawContent, hour, settings } = params;
-    const nowStr = new Date().toLocaleTimeString("vi-VN", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 
-    const normalizedResult = normalizeVietnameseForSpeech(rawContent, settings.smartFilter);
-    const fullBody = normalizedResult.fullSpokenText || rawContent;
-    const shortBody = normalizedResult.spokenText || rawContent;
+    const norm = normalizeVietnameseForSpeech(rawContent, settings.smartFilter);
+    const bodyText = settings.senderOnlyPrivacy
+      ? `Bạn có một thông báo mới từ ${sender} trên ${appName}.`
+      : `${appName} từ ${sender}: ${norm.spokenSummary}`;
 
-    const notifItem: IncomingNotificationItem = {
-      id: `notif-${Date.now()}`,
+    const fullSpoken = settings.senderOnlyPrivacy
+      ? `Bạn có một thông báo mới từ ${sender} trên ${appName}.`
+      : `${appName} từ ${sender}: ${norm.fullSpokenText}`;
+
+    let shouldSpeak = true;
+    let skipReason: string | undefined;
+
+    if (!settings.assistantEnabled) {
+      shouldSpeak = false;
+      skipReason = "Trợ lý đang TẮT";
+    } else if (!settings.notificationReaderEnabled) {
+      shouldSpeak = false;
+      skipReason = "Tính năng đọc thông báo đang tắt";
+    } else if (this.isHourInDeepSleep(settings, hour)) {
+      shouldSpeak = false;
+      skipReason = "Đang trong giờ Ngủ sâu";
+    } else if (this.isHourInQuietMode(settings, hour)) {
+      shouldSpeak = false;
+      skipReason = "Đang trong khung giờ yên tĩnh";
+    } else if (!settings.allowedHours[hour]) {
+      shouldSpeak = false;
+      skipReason = `Khung giờ ${String(hour).padStart(2, "0")}h chưa tích đọc`;
+    } else {
+      const appCfg = settings.installedApps.find((a) => a.id === appId);
+      if (appCfg && !appCfg.enabled) {
+        shouldSpeak = false;
+        skipReason = `${appName} chưa được tích chọn`;
+      }
+    }
+
+    const notification: IncomingNotificationItem = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       appId,
       appName,
       sender,
       rawContent,
-      normalizedContent: `${appName} từ ${sender}: ${shortBody}`,
-      fullNormalizedContent: `${appName} từ ${sender}: ${fullBody}`,
-      isLongMessage: normalizedResult.isLongMessage,
+      normalizedContent: bodyText,
+      fullNormalizedContent: fullSpoken,
+      isLongMessage: norm.isLongMessage && !settings.senderOnlyPrivacy,
       timestamp: nowStr,
-      hourOfDay: hour,
+      hour,
+      wasRead: shouldSpeak,
+      skipReason,
     };
 
-    if (!settings.assistantEnabled) {
-      return {
-        notification: { ...notifItem, wasSilencedReason: "Trợ lý đang TẮT" },
-        shouldSpeak: false,
-        skipReason: "Trợ lý đang TẮT",
-        spokenPrompt: "",
-        fullText: fullBody,
-        awaitingFullConfirm: false,
-      };
-    }
-
-    if (this.isHourInDeepSleep(settings, hour)) {
-      return {
-        notification: { ...notifItem, wasSilencedReason: "Đang trong giờ Ngủ sâu" },
-        shouldSpeak: false,
-        skipReason: "Đang trong giờ Ngủ sâu",
-        spokenPrompt: "",
-        fullText: fullBody,
-        awaitingFullConfirm: false,
-      };
-    }
-
-    if (!settings.notificationReaderEnabled) {
-      return {
-        notification: { ...notifItem, wasSilencedReason: "Đã tắt đọc thông báo" },
-        shouldSpeak: false,
-        skipReason: "Đã tắt đọc thông báo",
-        spokenPrompt: "",
-        fullText: fullBody,
-        awaitingFullConfirm: false,
-      };
-    }
-
-    const appConfig = settings.installedApps.find((a) => a.id === appId);
-    if (appConfig && !appConfig.enabled) {
-      return {
-        notification: { ...notifItem, wasSilencedReason: `Ứng dụng ${appName} đang tắt` },
-        shouldSpeak: false,
-        skipReason: `Ứng dụng ${appName} đang tắt`,
-        spokenPrompt: "",
-        fullText: fullBody,
-        awaitingFullConfirm: false,
-      };
-    }
-
-    if (settings.allowedHours && settings.allowedHours[hour] === false) {
-      return {
-        notification: { ...notifItem, wasSilencedReason: `Ngoài khung giờ ${hour}h cho phép` },
-        shouldSpeak: false,
-        skipReason: `Ngoài khung giờ ${hour}h cho phép`,
-        spokenPrompt: "",
-        fullText: fullBody,
-        awaitingFullConfirm: false,
-      };
-    }
-
-    if (settings.senderOnlyPrivacy) {
-      const senderOnlyText = `Bạn có thông báo mới từ ${sender} trên ${appName}.`;
-      return {
-        notification: { ...notifItem, normalizedContent: senderOnlyText },
-        shouldSpeak: true,
-        spokenPrompt: senderOnlyText,
-        fullText: fullBody,
-        awaitingFullConfirm: false,
-      };
-    }
-
-    const baseSpoken = `${appName} từ ${sender}: ${shortBody}`;
+    const awaitingFullConfirm = Boolean(norm.isLongMessage && !settings.senderOnlyPrivacy);
     const spokenPrompt =
-      settings.askToReply && !normalizedResult.isLongMessage
-        ? `${baseSpoken}. Bạn có muốn trả lời không?`
-        : baseSpoken;
+      shouldSpeak && settings.askToReply && !awaitingFullConfirm
+        ? `${bodyText}. Bạn có muốn trả lời không?`
+        : bodyText;
 
     return {
-      notification: notifItem,
-      shouldSpeak: true,
+      notification,
+      shouldSpeak,
+      skipReason,
       spokenPrompt,
-      fullText: fullBody,
-      awaitingFullConfirm: Boolean(normalizedResult.isLongMessage),
+      fullText: fullSpoken,
+      awaitingFullConfirm,
     };
-  },
-};
+  }
+}
+
+export const notificationSource = new NotificationSource();
