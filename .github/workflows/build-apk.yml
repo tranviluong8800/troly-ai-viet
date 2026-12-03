@@ -110,13 +110,8 @@ jobs:
           fi
 
           if [[ "$GRADLE_FILE" == *.gradle ]] && ! grep -q "signingConfigs" "$GRADLE_FILE"; then
-            python3 - <<'PY'
-from pathlib import Path
+            cat << 'EOF' >> android/app/build.gradle
 
-p = Path("android/app/build.gradle")
-content = p.read_text(encoding="utf-8")
-
-signing_block = """
 android {
     signingConfigs {
         release {
@@ -133,17 +128,10 @@ android {
         }
     }
 }
-"""
-
-if "buildTypes" in content and "release {" in content:
-    content = content.replace(
-        "release {",
-        "release {\n            signingConfig signingConfigs.release",
-        1,
-    )
-
-p.write_text(content + "\n" + signing_block, encoding="utf-8")
-PY
+EOF
+            if grep -q "release {" android/app/build.gradle; then
+              sed -i '0,/release {/s/release {/release {\n            signingConfig signingConfigs.release/' android/app/build.gradle
+            fi
             echo "Injected release signingConfig into $GRADLE_FILE"
           fi
 
@@ -168,7 +156,7 @@ PY
           elif [ "${{ env.HAS_RELEASE_KEYSTORE }}" = "true" ]; then
             ./gradlew assembleRelease --stacktrace
           else
-            echo "Chưa đủ 4 secret keystore -> chuyển sang build assembleDebug để file APK có chữ ký cài đặt được."
+            echo "Chua du 4 secret keystore -> chuyen sang build assembleDebug de file APK co chu ky cai dat duoc."
             ./gradlew assembleDebug --stacktrace
           fi
 
