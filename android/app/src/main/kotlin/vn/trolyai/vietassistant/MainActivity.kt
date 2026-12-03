@@ -817,6 +817,89 @@ class MainActivity : BridgeActivity() {
 
     inner class AssistantJsBridge {
 
+        private fun stripWakePrefix(rawText: String): String {
+            var cleaned = rawText.trim()
+            val prefixes = listOf(
+                "ok trợ lý",
+                "o k trợ lý",
+                "hey trợ lý",
+                "trợ lý ơi",
+                "trợ lý"
+            )
+            val lower = cleaned.lowercase(Locale.ROOT)
+            for (p in prefixes) {
+                if (lower.startsWith(p)) {
+                    cleaned = cleaned.substring(p.length).trimStart(',', ':', '.', ' ', '-')
+                    break
+                }
+            }
+            return cleaned
+        }
+
+        @JavascriptInterface
+        fun dispatchVoiceCommand(rawCommand: String): Boolean {
+            val cmd = stripWakePrefix(rawCommand)
+            if (cmd.isEmpty()) return false
+
+            val norm = normalizeLookupKey(cmd)
+
+            return when {
+                norm.startsWith("mo ") || norm.startsWith("bat app ") || norm.startsWith("mo ung dung ") -> {
+                    val target = cmd.replaceFirst(
+                        Regex("^(mở ứng dụng|mở app|mở|bật app)\\s+", RegexOption.IGNORE_CASE),
+                        ""
+                    ).trim()
+                    launchAppByQuery(target)
+                }
+
+                norm.startsWith("goi ") || norm.startsWith("goi dien ") -> {
+                    val target = cmd.replaceFirst(
+                        Regex("^(gọi điện cho|gọi cho|gọi điện|gọi)\\s+", RegexOption.IGNORE_CASE),
+                        ""
+                    ).trim()
+                    callContact(target)
+                }
+
+                norm.startsWith("nhan tin ") || norm.startsWith("gui tin nhan ") || norm.startsWith("sms ") -> {
+                    val target = cmd.replaceFirst(
+                        Regex("^(nhắn tin cho|gửi tin nhắn cho|nhắn tin|gửi tin nhắn|sms)\\s+", RegexOption.IGNORE_CASE),
+                        ""
+                    ).trim()
+                    sendSms(target, "")
+                }
+
+                norm.contains("bat den pin") || norm.contains("mo den pin") -> {
+                    setFlashlight(true)
+                }
+
+                norm.contains("tat den pin") -> {
+                    setFlashlight(false)
+                }
+
+                norm.contains("tang am luong") -> {
+                    volumeUp()
+                    true
+                }
+
+                norm.contains("giam am luong") -> {
+                    volumeDown()
+                    true
+                }
+
+                else -> {
+                    emitEventToWeb(
+                        "voice_command_routed",
+                        JSONObject().apply {
+                            put("rawText", rawCommand)
+                            put("command", cmd)
+                            put("normalized", norm)
+                        }.toString()
+                    )
+                    true
+                }
+            }
+        }
+
         @JavascriptInterface
         fun getContactsCallPermissionStatus(): String {
             return PermissionHelper.getContactsCallPermissionStatusJson(applicationContext)
@@ -1523,7 +1606,7 @@ class MainActivity : BridgeActivity() {
                     startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     )
-                } catch (_: Exception)
+                } catch (_: Exception) {
                 }
             }
         }
