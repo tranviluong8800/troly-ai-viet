@@ -1,16 +1,8 @@
 import { AssistantSettings, IncomingNotificationItem } from "../types/assistant";
+import { INITIAL_NOTIFICATIONS, SAMPLE_NOTIFICATIONS } from "../data/defaultData";
 import { normalizeVietnameseForSpeech } from "../utils/vietnameseNormalizer";
 
-export interface NotificationSampleTemplate {
-  id: string;
-  label: string;
-  appId: string;
-  appName: string;
-  sender: string;
-  rawContent: string;
-}
-
-export interface ProcessedNotificationResult {
+export interface ProcessedNotificationEvent {
   notification: IncomingNotificationItem;
   shouldSpeak: boolean;
   skipReason?: string;
@@ -19,74 +11,28 @@ export interface ProcessedNotificationResult {
   awaitingFullConfirm: boolean;
 }
 
-class NotificationSource {
+/**
+ * Notification data source & rule evaluator.
+ * In web preview, exposes simulated incoming notification templates and evaluates
+ * Android-equivalent filtering rules (Deep Sleep, App checkboxes, 24h grid, Quiet Hours, Privacy, Smart Filter).
+ * On native Android, connect this directly to SmartNotificationListenerService events & RemoteInput replies.
+ */
+export const notificationSource = {
+  getInitialNotifications(): IncomingNotificationItem[] {
+    return INITIAL_NOTIFICATIONS;
+  },
+
+  getSampleTemplates() {
+    return SAMPLE_NOTIFICATIONS;
+  },
+
   isHourInDeepSleep(settings: AssistantSettings, hour: number): boolean {
     if (!settings.deepSleepEnabled) return false;
-    const start = settings.deepSleepStartHour % 24;
-    const end = settings.deepSleepEndHour % 24;
+    const start = settings.deepSleepStartHour;
+    const end = settings.deepSleepEndHour;
     if (start === end) return false;
-    if (start < end) {
-      return hour >= start && hour < end;
-    }
-    return hour >= start || hour < end;
-  }
-
-  isHourInQuietMode(settings: AssistantSettings, hour: number): boolean {
-    if (!settings.quietTimerEnabled) return false;
-    const start = settings.quietStartHour % 24;
-    const end = settings.quietEndHour % 24;
-    if (start === end) return false;
-    if (start < end) {
-      return hour >= start && hour < end;
-    }
-    return hour >= start || hour < end;
-  }
-
-  getSampleTemplates(): NotificationSampleTemplate[] {
-    return [
-      {
-        id: "tpl-zalo-money",
-        label: "Zalo: Tiền & SĐT",
-        appId: "zalo",
-        appName: "Zalo",
-        sender: "Anh Minh",
-        rawContent: "Đã chuyển 2.500.000đ, gọi 0901234567 khi nhận được nha 👍",
-      },
-      {
-        id: "tpl-bank-otp",
-        label: "Ngân hàng: Biến động & OTP",
-        appId: "bank",
-        appName: "Ngân hàng / Ví",
-        sender: "ACB Alert",
-        rawContent: "Biến động -1.250.000đ. Mã OTP là 482910, xem chi tiết tại https://example.com",
-      },
-      {
-        id: "tpl-msg-long",
-        label: "Messenger: Tin nhắn dài",
-        appId: "messenger",
-        appName: "Messenger",
-        sender: "Chị Lan",
-        rawContent:
-          "Hôm nay xưởng giao đủ hàng cho khách ở Bình Tân và Thủ Đức, nhớ kiểm tra lại phiếu xuất kho, hóa đơn VAT và báo lại cho chị trước 5 giờ chiều để kịp chốt sổ cuối ngày nhé.",
-      },
-    ];
-  }
-
-  getInitialNotifications(): IncomingNotificationItem[] {
-    return [
-      {
-        id: "notif-init-1",
-        appId: "zalo",
-        appName: "Zalo",
-        sender: "Khách hàng Ba",
-        rawContent: "Gửi mình báo giá máy xén và máy lạng da 1.800.000đ nha",
-        normalizedContent: "Zalo từ Khách hàng Ba: Gửi mình báo giá máy xén và máy lạng da 1 triệu 800 nghìn đồng nha",
-        timestamp: "09:15",
-        hour: 9,
-        wasRead: true,
-      },
-    ];
-  }
+    return start < end ? hour >= start && hour < end : hour >= start || hour < end;
+  },
 
   processIncomingNotification(params: {
     appId: string;
@@ -95,75 +41,66 @@ class NotificationSource {
     rawContent: string;
     hour: number;
     settings: AssistantSettings;
-  }): ProcessedNotificationResult {
+  }): ProcessedNotificationEvent {
     const { appId, appName, sender, rawContent, hour, settings } = params;
-    const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    const appConfig = settings.installedApps.find((a) => a.id === appId);
+    const isHourAllowed = settings.allowedHours[hour];
+    const isQuietTime =
+      settings.quietTimerEnabled &&
+      (settings.quietStartHour <= settings.quietEndHour
+        ? hour >= settings.quietStartHour && hour <= settings.quietEndHour
+        : hour >= settings.quietStartHour || hour <= settings.quietEndHour);
 
-    const norm = normalizeVietnameseForSpeech(rawContent, settings.smartFilter);
-    const bodyText = settings.senderOnlyPrivacy
-      ? `Bạn có một thông báo mới từ ${sender} trên ${appName}.`
-      : `${appName} từ ${sender}: ${norm.spokenSummary}`;
-
-    const fullSpoken = settings.senderOnlyPrivacy
-      ? `Bạn có một thông báo mới từ ${sender} trên ${appName}.`
-      : `${appName} từ ${sender}: ${norm.fullSpokenText}`;
-
-    let shouldSpeak = true;
     let skipReason: string | undefined;
-
     if (!settings.assistantEnabled) {
-      shouldSpeak = false;
-      skipReason = "Trợ lý đang TẮT";
-    } else if (!settings.notificationReaderEnabled) {
-      shouldSpeak = false;
-      skipReason = "Tính năng đọc thông báo đang tắt";
+      skipReason = "Trợ lý đang TẮT trong Cài đặt nhanh";
     } else if (this.isHourInDeepSleep(settings, hour)) {
-      shouldSpeak = false;
-      skipReason = "Đang trong giờ Ngủ sâu";
-    } else if (this.isHourInQuietMode(settings, hour)) {
-      shouldSpeak = false;
-      skipReason = "Đang trong khung giờ yên tĩnh";
-    } else if (!settings.allowedHours[hour]) {
-      shouldSpeak = false;
-      skipReason = `Khung giờ ${String(hour).padStart(2, "0")}h chưa tích đọc`;
-    } else {
-      const appCfg = settings.installedApps.find((a) => a.id === appId);
-      if (appCfg && !appCfg.enabled) {
-        shouldSpeak = false;
-        skipReason = `${appName} chưa được tích chọn`;
-      }
+      skipReason = `Đang trong giờ Ngủ sâu (${String(settings.deepSleepStartHour).padStart(2, "0")}h–${String(settings.deepSleepEndHour).padStart(2, "0")}h)`;
+    } else if (!settings.notificationReaderEnabled) {
+      skipReason = "Đọc thông báo đang tắt";
+    } else if (!appConfig?.enabled) {
+      skipReason = `${appName} chưa được tích chọn`;
+    } else if (!isHourAllowed) {
+      skipReason = `Khung ${String(hour).padStart(2, "0")}h chưa được tích`;
+    } else if (isQuietTime) {
+      skipReason = "Đang trong giờ im lặng";
     }
 
+    const filterRes = normalizeVietnameseForSpeech(rawContent, settings.smartFilter, sender);
+    const privacySpoken = `Bạn có tin nhắn mới từ ${appName} của ${sender}`;
+    const finalSpeech = settings.senderOnlyPrivacy
+      ? privacySpoken
+      : filterRes.isLongMessage
+        ? filterRes.spokenText
+        : `Thông báo từ ${appName} của ${sender}: ${filterRes.spokenText}`;
+
     const notification: IncomingNotificationItem = {
-      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `notif-${Date.now()}`,
       appId,
       appName,
       sender,
       rawContent,
-      normalizedContent: bodyText,
-      fullNormalizedContent: fullSpoken,
-      isLongMessage: norm.isLongMessage && !settings.senderOnlyPrivacy,
-      timestamp: nowStr,
+      normalizedContent: finalSpeech,
+      timestamp: `${String(hour).padStart(2, "0")}:${String(new Date().getMinutes()).padStart(2, "0")}`,
       hour,
-      wasRead: shouldSpeak,
+      wasRead: !skipReason,
       skipReason,
+      isLongMessage: filterRes.isLongMessage && !settings.senderOnlyPrivacy,
+      fullNormalizedContent: filterRes.fullSpokenText,
     };
 
-    const awaitingFullConfirm = Boolean(norm.isLongMessage && !settings.senderOnlyPrivacy);
     const spokenPrompt =
-      shouldSpeak && settings.askToReply && !awaitingFullConfirm
-        ? `${bodyText}. Bạn có muốn trả lời không?`
-        : bodyText;
+      settings.askToReply && !filterRes.isLongMessage
+        ? `${finalSpeech}. Bạn có muốn trả lời không?`
+        : finalSpeech;
 
     return {
       notification,
-      shouldSpeak,
+      shouldSpeak: !skipReason,
       skipReason,
       spokenPrompt,
-      fullText: fullSpoken,
-      awaitingFullConfirm,
+      fullText: filterRes.fullSpokenText,
+      awaitingFullConfirm: filterRes.isLongMessage && !settings.senderOnlyPrivacy,
     };
-  }
-}
-
-export const notificationSource = new NotificationSource();
+  },
+};
