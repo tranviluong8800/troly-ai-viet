@@ -61,10 +61,12 @@ jobs:
       - name: Sync Capacitor & Android project
         run: |
           npm run build
-          if [ ! -d "android" ]; then
-            npx cap add android
+          if [ ! -f "android/gradlew" ]; then
+            rm -rf android
+            npx --yes cap add android
           fi
-          npx cap sync android
+          npx --yes cap sync android
+          ls -la android
 
       - name: Ensure Gradle wrapper is executable
         run: |
