@@ -220,5 +220,104 @@ export function buildLocalProductLinks(
             : "Bảo hành chính hãng VN",
     description: `Mở trực tiếp kết quả "${cleanKw}" tại ${store.name}.`,
     url: store.buildUrl(cleanKw),
+    shopeeUrl: store.id === "shopee" ? store.buildUrl(cleanKw) : undefined,
+    isShopee: store.id === "shopee",
+    imageUrl: pickProductImage(cleanKw, idx),
+    category: store.id === "shopee" ? "Ưu tiên Shopee" : "Tìm kiếm trực tiếp",
+    isDirectSearch: true,
+  }));
+}
 
-    
+interface BackendProductSearchResponse {
+  query?: string;
+  summaryText?: string;
+  suggestions?: Array<{
+    title?: string;
+    storeId?: string;
+    priceHint?: string;
+    description?: string;
+    refinedKeyword?: string;
+  }>;
+}
+
+export const productSearchService = {
+  isProductSearchCommand,
+  extractProductSearchQuery,
+  detectPreferredStoreId,
+  buildLocalProductLinks,
+
+  async searchProducts(
+    rawQuery: string,
+    region: VoiceRegion = "south",
+    preferredStoreId?: string | null
+  ): Promise<ProductSearchResult> {
+    const keyword = extractProductSearchQuery(rawQuery) || rawQuery.trim();
+    const detectedStore = preferredStoreId || detectPreferredStoreId(rawQuery);
+    const baseLinks = buildLocalProductLinks(keyword, detectedStore);
+    const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+
+    if (isBackendAvailable()) {
+      try {
+        const res = await fetchApiWithTimeout(
+          buildApiUrl("/api/assistant/product-search"),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query: keyword, region, preferredStoreId: detectedStore }),
+          },
+          9000
+        );
+
+        const data = await parseJsonResponse<BackendProductSearchResponse>(res);
+        if (data && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+          const aiItems: ProductLinkItem[] = data.suggestions.map((item, idx) => {
+            const store =
+              ECOMMERCE_STORES.find((s) => s.id === item.storeId) ||
+              ECOMMERCE_STORES[0];
+            const searchKw = (item.refinedKeyword || item.title || keyword).trim();
+            const url = store.buildUrl(searchKw);
+            const isShopee = store.id === "shopee";
+            return {
+              id: `ai-prod-${idx}-${store.id}`,
+              title: item.title?.trim() || `${keyword} (${store.name})`,
+              storeName: store.name,
+              storeDomain: store.domain,
+              priceHint: item.priceHint?.trim() || "Giá tham khảo theo sàn",
+              description:
+                item.description?.trim() ||
+                `Gợi ý mua "${searchKw}" tại ${store.name}.`,
+              url,
+              shopeeUrl: isShopee ? url : undefined,
+              isShopee,
+              imageUrl: pickProductImage(keyword, idx),
+              category: isShopee ? "Mở thẳng Shopee" : "Gợi ý thông minh",
+              isDirectSearch: true,
+            };
+          });
+
+          aiItems.sort((a, b) => (a.isShopee === b.isShopee ? 0 : a.isShopee ? -1 : 1));
+
+          return {
+            query: keyword,
+            createdAt: nowStr,
+            summaryText:
+              data.summaryText ||
+              `Đã tổng hợp ${aiItems.length} gợi ý mua "${keyword}" ngay trong ứng dụng. Chạm để mở thẳng app Shopee nhé.`,
+            items: aiItems,
+          };
+        }
+      } catch {
+        // Fallback to local suggestions when offline or standalone APK
+      }
+    }
+
+    return {
+      query: keyword,
+      createdAt: nowStr,
+      summaryText: isFashionQuery(keyword)
+        ? `Đây là các gợi ý quần áo đẹp kèm hình ảnh và link Shopee cho "${keyword}". Bấm vào để mở thẳng ứng dụng Shopee nhé.`
+        : `Đã tạo ${baseLinks.length} gợi ý tìm mua "${keyword}" (ưu tiên mở thẳng app Shopee nếu đã cài).`,
+      items: baseLinks,
+    };
+  },
+};
