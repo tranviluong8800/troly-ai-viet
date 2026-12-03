@@ -33,7 +33,9 @@ jobs:
       - name: Build web bundle (dist/)
         env:
           VITE_API_BASE_URL: ${{ inputs.vite_api_base_url || vars.VITE_API_BASE_URL || '' }}
-        run: npm run build
+        run: |
+          npm run build
+          test -f dist/index.html
 
       - name: Ensure Android project & sync web assets
         run: |
