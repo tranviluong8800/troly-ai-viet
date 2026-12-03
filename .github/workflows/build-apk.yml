@@ -91,48 +91,7 @@ jobs:
             echo "Release keystore decoded successfully."
           else
             echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
-            echo "Release keystore secrets not fully configured; will build debug APK if release was requested without signing."
-          fi
-
-      - name: Configure release signing in Gradle if keystore is ready
-        if: env.HAS_RELEASE_KEYSTORE == 'true'
-        run: |
-          GRADLE_FILE=""
-          if [ -f "android/app/build.gradle" ]; then
-            GRADLE_FILE="android/app/build.gradle"
-          elif [ -f "android/app/build.gradle.kts" ]; then
-            GRADLE_FILE="android/app/build.gradle.kts"
-          fi
-
-          if [ -z "$GRADLE_FILE" ]; then
-            echo "No app build.gradle found!"
-            exit 1
-          fi
-
-          if [[ "$GRADLE_FILE" == *.gradle ]] && ! grep -q "signingConfigs" "$GRADLE_FILE"; then
-            cat << 'EOF' >> android/app/build.gradle
-
-android {
-    signingConfigs {
-        release {
-            def ksPath = System.getenv("KEYSTORE_PATH")
-            def ksPass = System.getenv("KEYSTORE_PASSWORD")
-            def keyAliasVal = System.getenv("KEY_ALIAS")
-            def keyPassVal = System.getenv("KEY_PASSWORD")
-            if (ksPath && file(ksPath).exists()) {
-                storeFile file(ksPath)
-                storePassword ksPass
-                keyAlias keyAliasVal
-                keyPassword keyPassVal
-            }
-        }
-    }
-}
-EOF
-            if grep -q "release {" android/app/build.gradle; then
-              sed -i '0,/release {/s/release {/release {\n            signingConfig signingConfigs.release/' android/app/build.gradle
-            fi
-            echo "Injected release signingConfig into $GRADLE_FILE"
+            echo "Release keystore secrets not fully configured."
           fi
 
       - name: Compute next versionCode and versionName
@@ -156,7 +115,7 @@ EOF
           elif [ "${{ env.HAS_RELEASE_KEYSTORE }}" = "true" ]; then
             ./gradlew assembleRelease --stacktrace
           else
-            echo "Chua du 4 secret keystore -> chuyen sang build assembleDebug de file APK co chu ky cai dat duoc."
+            echo "Chua du 4 secret keystore -> build assembleDebug de co chu ky cai dat duoc."
             ./gradlew assembleDebug --stacktrace
           fi
 
