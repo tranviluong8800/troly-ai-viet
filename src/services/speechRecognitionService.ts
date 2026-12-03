@@ -1,58 +1,78 @@
-export interface SpeechRecognitionCallbacks {
-  onPermissionGranted?: () => void;
-  onVoiceLevel?: (level: number) => void;
-  onInterimTranscript?: (text: string) => void;
-  onFinalTranscript?: (text: string) => void;
-  onTranscribingStart?: () => void;
-  onTranscribingEnd?: () => void;
-  onNoSpeech?: () => void;
-  onError?: (err: unknown) => void;
-  onEnded?: () => void;
-}
+import {
+  buildApiUrl,
+  fetchApiWithTimeout,
+  isBackendAvailable,
+  parseJsonResponse,
+} from "../utils/apiConfig";
 
 interface SpeechRecognitionInstance {
   lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
   continuous: boolean;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
+  interimResults: boolean;
+  onresult: ((event: SpeechRecognitionResultEvent) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
-  abort: () => void;
 }
 
-class SpeechRecognitionService {
+interface SpeechRecognitionResultEvent {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      [altIndex: number]: { transcript: string };
+    };
+  };
+}
+
+export interface RecognitionCallbacks {
+  onPermissionGranted: () => void;
+  onVoiceLevel: (level: number) => void;
+  onInterimTranscript: (text: string) => void;
+  onFinalTranscript: (text: string) => void;
+  onTranscribingStart: () => void;
+  onTranscribingEnd: () => void;
+  onNoSpeech: () => void;
+  onError: () => void;
+  onEnded: () => void;
+}
+
+/**
+ * Abstraction layer for browser/WebView Microphone capture, Web Speech API (vi-VN),
+ * and MediaRecorder -> /api/assistant/transcribe fallback.
+ * Includes proper AudioContext cleanup to prevent WebView hardware audio slot exhaustion.
+ */
+class WebSpeechRecognitionService {
   private recognition: SpeechRecognitionInstance | null = null;
+  private micStream: MediaStream | null = null;
+  private micAudioCtx: AudioContext | null = null;
+  private micAnalyserRaf: number | null = null;
   private mediaRecorder: MediaRecorder | null = null;
-  private mediaStream: MediaStream | null = null;
-  private audioChunks: BlobPart[] = [];
-  private audioCtx: AudioContext | null = null;
-  private levelTimer: number | null = null;
-  private recordingMedia = false;
-  private callbacks: SpeechRecognitionCallbacks | null = null;
+  private recordedChunks: Blob[] = [];
+  private nativeListeningActive = false;
 
-  private getApiBaseUrl(): string {
-    const raw = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || "";
-    return raw.replace(/\/+$/, "");
-  }
+  public stop(flushRecorder = false): void {
+    if (this.nativeListeningActive) {
+      this.nativeListeningActive = false;
+      try {
+        const win = window as unknown as {
+          AndroidAssistant?: { stopListening?: () => void };
+        };
+        win.AndroidAssistant?.stopListening?.();
+      } catch {
+        // ignore
+      }
+    }
 
-  isRecordingMedia(): boolean {
-    return this.recordingMedia && this.mediaRecorder?.state === "recording";
-  }
-
-  stop(flushRecorder = false): void {
-    if (this.levelTimer !== null) {
-      clearInterval(this.levelTimer);
-      this.levelTimer = null;
+    if (this.micAnalyserRaf !== null) {
+      cancelAnimationFrame(this.micAnalyserRaf);
+      this.micAnalyserRaf = null;
     }
 
     if (this.recognition) {
       try {
-        this.recognition.onresult = null;
-        this.recognition.onerror = null;
-        this.recognition.onend = null;
         this.recognition.stop();
       } catch {
         // ignore
@@ -62,217 +82,191 @@ class SpeechRecognitionService {
 
     if (this.mediaRecorder && this.mediaRecorder.state !== "inactive") {
       try {
-        if (!flushRecorder) {
-          this.audioChunks = [];
+        if (flushRecorder) {
+          this.mediaRecorder.stop();
+        } else {
+          this.mediaRecorder.onstop = null;
+          this.mediaRecorder.stop();
         }
-        this.mediaRecorder.stop();
       } catch {
         // ignore
       }
     }
 
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((t) => {
-        try {
-          t.stop();
-        } catch {
-          // ignore
-        }
-      });
-      this.mediaStream = null;
+    if (this.micStream) {
+      this.micStream.getTracks().forEach((t) => t.stop());
+      this.micStream = null;
     }
 
-    if (this.audioCtx) {
-      this.audioCtx.close().catch(() => {});
-      this.audioCtx = null;
+    if (this.micAudioCtx) {
+      this.micAudioCtx.close().catch(() => {});
+      this.micAudioCtx = null;
     }
-
-    this.recordingMedia = false;
   }
 
-  private async transcribeRecordedAudio(blob: Blob): Promise<void> {
-    if (!blob || blob.size < 400) {
-      this.callbacks?.onNoSpeech?.();
-      this.callbacks?.onEnded?.();
-      return;
-    }
+  public isRecordingMedia(): boolean {
+    return Boolean(this.mediaRecorder && this.mediaRecorder.state === "recording");
+  }
 
-    this.callbacks?.onTranscribingStart?.();
-    try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = String(reader.result || "");
-          const commaIdx = res.indexOf(",");
-          resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
+  public async start(callbacks: RecognitionCallbacks): Promise<void> {
+    const win =
+      typeof window !== "undefined"
+        ? (window as unknown as {
+            AndroidAssistant?: { startListening?: () => boolean };
+            SpeechRecognition?: new () => SpeechRecognitionInstance;
+            webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+          })
+        : undefined;
 
-      const response = await fetch(`${this.getApiBaseUrl()}/api/assistant/transcribe`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64: base64,
-          mimeType: blob.type || "audio/webm",
-        }),
-      });
+    const hasWebSpeech = Boolean(win?.SpeechRecognition || win?.webkitSpeechRecognition);
+    const hasGetUserMedia = Boolean(
+      typeof navigator !== "undefined" &&
+        navigator.mediaDevices &&
+        typeof navigator.mediaDevices.getUserMedia === "function"
+    );
 
-      const data = await response.json();
-      const transcript = String(data?.text || "").trim();
-      this.callbacks?.onTranscribingEnd?.();
-
-      if (transcript) {
-        this.callbacks?.onFinalTranscript?.(transcript);
-      } else {
-        this.callbacks?.onNoSpeech?.();
+    if ((!hasGetUserMedia || (!hasWebSpeech && !isBackendAvailable())) && win?.AndroidAssistant?.startListening) {
+      const started = win.AndroidAssistant.startListening();
+      if (started) {
+        this.nativeListeningActive = true;
+        callbacks.onPermissionGranted();
+        return;
       }
-    } catch (err) {
-      this.callbacks?.onTranscribingEnd?.();
-      this.callbacks?.onError?.(err);
-      this.callbacks?.onNoSpeech?.();
-    } finally {
-      this.callbacks?.onEnded?.();
     }
-  }
 
-  async start(callbacks: SpeechRecognitionCallbacks): Promise<void> {
-    this.stop(false);
-    this.callbacks = callbacks;
-
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Trình duyệt không hỗ trợ ghi âm micro.");
+    if (!hasGetUserMedia) {
+      throw new Error("Microphone API is unavailable");
     }
 
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    this.mediaStream = stream;
-    callbacks.onPermissionGranted?.();
+    this.micStream = stream;
+    callbacks.onPermissionGranted();
 
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        this.audioCtx = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        const dataArr = new Uint8Array(analyser.frequencyBinCount);
-        this.levelTimer = window.setInterval(() => {
-          analyser.getByteFrequencyData(dataArr);
-          const avg = dataArr.reduce((acc, v) => acc + v, 0) / dataArr.length;
-          callbacks.onVoiceLevel?.(Math.min(1, avg / 90));
-        }, 80);
-      }
-    } catch {
-      // ignore analyser errors
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
     }
+    this.micAudioCtx = ctx;
 
-    const SpeechRecCtor =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance; webkitSpeechRecognition?: new () => SpeechRecognitionInstance })
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 64;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    const pumpMicLevel = () => {
+      if (!this.micStream) return;
+      analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i];
+      const avg = sum / data.length / 255;
+      callbacks.onVoiceLevel(Math.min(1, avg * 2.6));
+      this.micAnalyserRaf = requestAnimationFrame(pumpMicLevel);
+    };
+    pumpMicLevel();
+
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance })
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionInstance })
         .webkitSpeechRecognition;
 
-    let gotFinalFromBrowser = false;
+    if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.lang = "vi-VN";
+      rec.continuous = false;
+      rec.interimResults = true;
 
-    if (SpeechRecCtor) {
-      try {
-        const rec = new SpeechRecCtor();
-        rec.lang = "vi-VN";
-        rec.interimResults = true;
-        rec.maxAlternatives = 1;
-        rec.continuous = false;
+      let finalTranscript = "";
 
-        rec.onresult = (event) => {
-          let interim = "";
-          let finalText = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const transcript = event.results[i][0]?.transcript || "";
-            if (event.results[i].isFinal) {
-              finalText += transcript;
-            } else {
-              interim += transcript;
-            }
-          }
-          if (interim) {
-            callbacks.onInterimTranscript?.(interim);
-          }
-          if (finalText.trim()) {
-            gotFinalFromBrowser = true;
-            callbacks.onFinalTranscript?.(finalText.trim());
-          }
-        };
-
-        rec.onerror = (ev) => {
-          if (ev?.error === "no-speech") {
-            callbacks.onNoSpeech?.();
-          }
-        };
-
-        rec.onend = () => {
-          if (!gotFinalFromBrowser && this.recordingMedia && this.mediaRecorder?.state === "recording") {
-            try {
-              this.mediaRecorder.stop();
-            } catch {
-              // ignore
-            }
+      rec.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const text = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += text + " ";
           } else {
-            this.stop(false);
-            callbacks.onEnded?.();
+            interim += text;
+          }
+        }
+        callbacks.onInterimTranscript((finalTranscript + interim).trim());
+      };
+
+      rec.onend = () => {
+        const captured = finalTranscript.trim();
+        this.stop(false);
+        callbacks.onEnded();
+        if (captured) {
+          callbacks.onFinalTranscript(captured);
+        } else {
+          callbacks.onNoSpeech();
+        }
+      };
+
+      rec.onerror = () => {
+        this.stop(false);
+        callbacks.onEnded();
+        callbacks.onError();
+      };
+
+      this.recognition = rec;
+      rec.start();
+    } else if (typeof MediaRecorder !== "undefined") {
+      const recorder = new MediaRecorder(stream);
+      this.recordedChunks = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) this.recordedChunks.push(e.data);
+      };
+      recorder.onstop = async () => {
+        const blob = new Blob(this.recordedChunks, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const base64 = String(reader.result || "").split(",")[1];
+          if (!base64) {
+            callbacks.onNoSpeech();
+            return;
+          }
+          if (!isBackendAvailable()) {
+            callbacks.onNoSpeech();
+            return;
+          }
+          callbacks.onTranscribingStart();
+          try {
+            const res = await fetchApiWithTimeout(
+              buildApiUrl("/api/assistant/transcribe"),
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ audioBase64: base64, mimeType: blob.type }),
+              },
+              12000
+            );
+            const data = await parseJsonResponse<{ text?: string }>(res);
+            callbacks.onTranscribingEnd();
+            if (data?.text) {
+              callbacks.onFinalTranscript(data.text);
+            } else {
+              callbacks.onNoSpeech();
+            }
+          } catch {
+            callbacks.onTranscribingEnd();
+            callbacks.onError();
           }
         };
-
-        this.recognition = rec;
-        rec.start();
-      } catch {
-        // fallback to MediaRecorder
-      }
-    }
-
-    if (typeof MediaRecorder !== "undefined") {
-      this.audioChunks = [];
-      const recorder = new MediaRecorder(stream);
+        reader.readAsDataURL(blob);
+      };
       this.mediaRecorder = recorder;
-      this.recordingMedia = true;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          this.audioChunks.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const chunks = this.audioChunks;
-        const mime = recorder.mimeType || "audio/webm";
-        this.audioChunks = [];
-        this.recordingMedia = false;
-
-        if (this.mediaStream) {
-          this.mediaStream.getTracks().forEach((t) => {
-            try {
-              t.stop();
-            } catch {
-              // ignore
-            }
-          });
-          this.mediaStream = null;
-        }
-
-        if (!gotFinalFromBrowser && chunks.length > 0) {
-          const blob = new Blob(chunks, { type: mime });
-          this.transcribeRecordedAudio(blob);
-        } else {
-          callbacks.onEnded?.();
-        }
-      };
-
       recorder.start();
+    } else {
+      this.stop(false);
+      throw new Error("Trình duyệt/WebView chưa hỗ trợ nhận diện giọng nói.");
     }
   }
 }
 
-export const speechRecognitionService = new SpeechRecognitionService();
+export const speechRecognitionService = new WebSpeechRecognitionService();
