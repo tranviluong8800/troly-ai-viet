@@ -31,7 +31,7 @@ class SmartNotificationListenerService : NotificationListenerService() {
         val pkgName = statusBarNotification.packageName.orEmpty().trim()
         if (pkgName.isEmpty() || pkgName == applicationContext.packageName) return
 
-        // Chỉ đọc thông báo của các ứng dụng (cài đặt hoặc hệ thống) đã được người dùng chọn
+        // Chỉ đọc thông báo của các app cài đặt hoặc app hệ thống mà người dùng đã tích chọn
         if (!isPackageSelectedByUser(pkgName)) return
 
         val notification = statusBarNotification.notification ?: return
@@ -153,10 +153,6 @@ class SmartNotificationListenerService : NotificationListenerService() {
             val isSelected: Boolean
         )
 
-        /**
-         * Lấy toàn bộ ứng dụng cài đặt + ứng dụng hệ thống có launch intent hoặc có thể gửi thông báo,
-         * sắp xếp ứng dụng đã chọn lên trước, sau đó theo tên ứng dụng.
-         */
         fun getAllSelectableApps(context: Context): List<InstalledAppItem> {
             val appContext = context.applicationContext
             val pm = appContext.packageManager
@@ -183,8 +179,7 @@ class SmartNotificationListenerService : NotificationListenerService() {
             return packages
                 .asSequence()
                 .filter { appInfo ->
-                    appInfo.packageName != appContext.packageName &&
-                        appInfo.enabled
+                    appInfo.packageName != appContext.packageName && appInfo.enabled
                 }
                 .map { appInfo ->
                     val label = try {
