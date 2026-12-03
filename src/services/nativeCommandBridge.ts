@@ -1,25 +1,7 @@
 import { AssistantSettings, PermissionState, ReminderItem } from "../types/assistant";
 import { audioEngine } from "../utils/audioEngine";
 
-export interface AndroidAssistantNativeBridge {
-  syncAssistantEnabled?: (enabled: boolean) => void;
-  syncSettingsJson?: (json: string) => void;
-  callContact?: (contactOrNumber: string) => boolean;
-  setFlashlight?: (enabled: boolean) => boolean;
-  controlMedia?: (action: "play" | "pause") => void;
-  setReminder?: (time: string, text: string) => boolean;
-  setVolumes?: (assistantPercent: number, mediaPercent: number, autoDuck: boolean) => void;
-  sendNotificationReply?: (packageOrAppId: string, replyText: string) => boolean;
-  requestPermission?: (permKey: string) => void;
-  startListening?: () => boolean;
-  stopListening?: () => void;
-  speak?: (text: string, rate: number, pitch: number, volume: number) => void;
-  stopSpeaking?: () => void;
-  openExternalUrl?: (url: string) => boolean;
-  openInAppBrowser?: (url: string, title?: string) => boolean;
-}
-
-export interface NativeCommandDispatchContext {
+interface IntentDispatchCallbacks {
   assistantVolume: number;
   mediaVolume: number;
   autoDuckMusic: boolean;
@@ -29,10 +11,10 @@ export interface NativeCommandDispatchContext {
   addReminder: (reminder: ReminderItem) => void;
   setScreenModeDriving: () => void;
   updateAssistantVolume: (nextVol: number) => void;
-  onReplyNotification?: (replyText: string) => void;
+  onReplyNotification: (sentMsg: string) => void;
 }
 
-export interface NativeBridgeEventHandlers {
+interface NativeEventSubscriptions {
   onAssistantStateChanged?: (enabled: boolean) => void;
   onWakeCommand?: (text: string) => void;
   onIncomingNotification?: (payload: {
@@ -46,165 +28,85 @@ export interface NativeBridgeEventHandlers {
   onSpeechInterim?: (text: string) => void;
   onSpeechFinal?: (text: string) => void;
   onSpeechError?: () => void;
-  onInAppBrowserClosed?: (url: string) => void;
 }
 
-function getNativeBridge(): AndroidAssistantNativeBridge | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    AndroidAssistant?: AndroidAssistantNativeBridge;
-  };
-  return win.AndroidAssistant || null;
-}
-
-export const nativeCommandBridge = {
-  isNativeAndroid(): boolean {
-    return Boolean(getNativeBridge());
-  },
-
-  syncAssistantEnabled(enabled: boolean): void {
-    const bridge = getNativeBridge();
-    try {
-      bridge?.syncAssistantEnabled?.(enabled);
-    } catch {
-      // ignore in browser preview
-    }
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("trolyai:assistant-state", { detail: { enabled } })
-      );
-    }
-  },
+class NativeCommandBridge {
+  private getBridge(): Record<string, ((...args: unknown[]) => unknown) | undefined> | null {
+    if (typeof window === "undefined") return null;
+    const w = window as unknown as {
+      TroLyNativeBridge?: Record<string, ((...args: unknown[]) => unknown) | undefined>;
+      AndroidBridge?: Record<string, ((...args: unknown[]) => unknown) | undefined>;
+    };
+    return w.TroLyNativeBridge || w.AndroidBridge || null;
+  }
 
   syncSettings(settings: AssistantSettings): void {
-    const bridge = getNativeBridge();
-    if (!bridge?.syncSettingsJson) return;
+    const bridge = this.getBridge();
     try {
-      bridge.syncSettingsJson(
-        JSON.stringify({
-          assistantName: settings.assistantName,
-          customWakePhrase: settings.customWakePhrase,
-          assistantEnabled: settings.assistantEnabled,
-          wakeWordEnabled: settings.wakeWordEnabled,
-          lockScreenActivation: settings.lockScreenActivation,
-          backgroundListening: settings.backgroundListening,
-          batterySaverFaceDown: settings.batterySaverFaceDown,
-          deepSleepEnabled: settings.deepSleepEnabled,
-          deepSleepStartHour: settings.deepSleepStartHour,
-          deepSleepEndHour: settings.deepSleepEndHour,
-          notificationReaderEnabled: settings.notificationReaderEnabled,
-          senderOnlyPrivacy: settings.senderOnlyPrivacy,
-          askToReply: settings.askToReply,
-          quietTimerEnabled: settings.quietTimerEnabled,
-          quietStartHour: settings.quietStartHour,
-          quietEndHour: settings.quietEndHour,
-          weatherAlertEnabled: settings.weatherAlertEnabled,
-          weatherAlertMode: settings.weatherAlertMode,
-          allowedHours: settings.allowedHours,
-          installedApps: settings.installedApps.map((a) => ({
-            id: a.id,
-            packageName: a.packageName,
-            enabled: a.enabled,
-          })),
-          assistantVolume: settings.assistantVolume,
-          mediaVolume: settings.mediaVolume,
-          autoDuckMusic: settings.autoDuckMusic,
-          voiceGender: settings.voiceGender,
-          voiceRegion: settings.voiceRegion,
-          speechRate: settings.speechRate,
-          smartFilter: settings.smartFilter,
-          floatingWidgetEnabled: settings.floatingWidgetEnabled,
-        })
-      );
-    } catch {
-      // ignore serialization/bridge error
-    }
-  },
-
-  syncVolumes(assistantVolume: number, mediaVolume: number, autoDuckMusic: boolean): void {
-    audioEngine.setAssistantVolume(assistantVolume);
-    audioEngine.setMediaVolume(mediaVolume);
-    audioEngine.setAutoDuck(autoDuckMusic);
-    try {
-      getNativeBridge()?.setVolumes?.(assistantVolume, mediaVolume, autoDuckMusic);
+      bridge?.syncSettings?.(JSON.stringify(settings));
     } catch {
       // ignore
     }
-  },
+  }
+
+  syncVolumes(assistantVolume: number, mediaVolume: number, autoDuckMusic: boolean): void {
+    const bridge = this.getBridge();
+    try {
+      bridge?.syncVolumes?.(assistantVolume, mediaVolume, autoDuckMusic);
+    } catch {
+      // ignore
+    }
+  }
+
+  syncAssistantEnabled(enabled: boolean): void {
+    const bridge = this.getBridge();
+    try {
+      bridge?.setAssistantEnabled?.(enabled);
+    } catch {
+      // ignore
+    }
+  }
 
   setMusicPlayback(playing: boolean): void {
     if (playing) {
-      audioEngine.startBackgroundMusic();
-      try {
-        getNativeBridge()?.controlMedia?.("play");
-      } catch {
-        // ignore
-      }
+      audioEngine.startBackgroundMusic(80);
     } else {
       audioEngine.stopBackgroundMusic();
-      try {
-        getNativeBridge()?.controlMedia?.("pause");
-      } catch {
-        // ignore
-      }
     }
-  },
+    const bridge = this.getBridge();
+    try {
+      bridge?.setMusicPlayback?.(playing);
+    } catch {
+      // ignore
+    }
+  }
 
   setFlashlight(enabled: boolean): void {
+    const bridge = this.getBridge();
     try {
-      getNativeBridge()?.setFlashlight?.(enabled);
+      bridge?.setFlashlight?.(enabled);
     } catch {
       // ignore
     }
-  },
-
-  callContact(contactName: string): void {
-    try {
-      getNativeBridge()?.callContact?.(contactName);
-    } catch {
-      // ignore
-    }
-  },
-
-  scheduleReminder(time: string, text: string): void {
-    try {
-      getNativeBridge()?.setReminder?.(time, text);
-    } catch {
-      // ignore
-    }
-  },
-
-  sendNotificationReply(packageOrAppId: string, replyText: string): boolean {
-    try {
-      return Boolean(getNativeBridge()?.sendNotificationReply?.(packageOrAppId, replyText));
-    } catch {
-      return false;
-    }
-  },
+  }
 
   requestNativePermission(permKey: keyof PermissionState): void {
+    const bridge = this.getBridge();
     try {
-      getNativeBridge()?.requestPermission?.(permKey);
+      bridge?.requestPermission?.(permKey);
     } catch {
       // ignore
     }
-  },
+  }
 
-  openInAppBrowser(url: string, title = "Trình duyệt sản phẩm"): boolean {
+  sendNotificationReply(packageName: string, replyText: string): void {
+    const bridge = this.getBridge();
     try {
-      return Boolean(getNativeBridge()?.openInAppBrowser?.(url, title));
+      bridge?.replyNotification?.(packageName, replyText);
     } catch {
-      return false;
+      // ignore
     }
-  },
-
-  openExternalUrl(url: string): boolean {
-    try {
-      return Boolean(getNativeBridge()?.openExternalUrl?.(url));
-    } catch {
-      return false;
-    }
-  },
+  }
 
   dispatchIntent(
     intent: string,
@@ -215,132 +117,150 @@ export const nativeCommandBridge = {
       volumeLevel?: number;
       replyText?: string;
     },
-    effectiveQuery: string,
-    ctx: NativeCommandDispatchContext
+    rawQuery: string,
+    cb: IntentDispatchCallbacks
   ): void {
-    const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-
-    switch (intent) {
-      case "play_music": {
-        this.setMusicPlayback(true);
-        ctx.setMusicPlaying(true);
-        break;
-      }
-      case "stop_music": {
-        this.setMusicPlayback(false);
-        ctx.setMusicPlaying(false);
-        break;
-      }
-      case "flashlight_on": {
-        this.setFlashlight(true);
-        ctx.setFlashlightOn(true);
-        break;
-      }
-      case "flashlight_off": {
-        this.setFlashlight(false);
-        ctx.setFlashlightOn(false);
-        break;
-      }
-      case "call_contact": {
-        const contact = intentData.contactName || "Mẹ";
-        this.callContact(contact);
-        ctx.setActiveCallContact(contact);
-        break;
-      }
-      case "set_reminder": {
-        const time = intentData.reminderTime || "07:00";
-        const text = intentData.reminderText || effectiveQuery;
-        this.scheduleReminder(time, text);
-        ctx.addReminder({
-          id: `rem-${Date.now()}`,
-          time,
-          text,
-          createdAt: nowStr,
-          completed: false,
-        });
-        break;
-      }
-      case "volume_up": {
-        const nextVol = Math.min(100, ctx.assistantVolume + 20);
-        ctx.updateAssistantVolume(nextVol);
-        this.syncVolumes(nextVol, ctx.mediaVolume, ctx.autoDuckMusic);
-        break;
-      }
-      case "volume_down": {
-        const nextVol = Math.max(10, ctx.assistantVolume - 20);
-        ctx.updateAssistantVolume(nextVol);
-        this.syncVolumes(nextVol, ctx.mediaVolume, ctx.autoDuckMusic);
-        break;
-      }
-      case "set_volume": {
-        if (typeof intentData.volumeLevel === "number") {
-          const lvl = Math.max(0, Math.min(100, intentData.volumeLevel));
-          ctx.updateAssistantVolume(lvl);
-          this.syncVolumes(lvl, ctx.mediaVolume, ctx.autoDuckMusic);
-        }
-        break;
-      }
-      case "driving_mode": {
-        ctx.setScreenModeDriving();
-        break;
-      }
-      case "reply_notification": {
-        const sentMsg = intentData.replyText || effectiveQuery;
-        ctx.onReplyNotification?.(sentMsg);
-        break;
-      }
-      default:
-        break;
+    if (intent === "play_music") {
+      audioEngine.startBackgroundMusic(cb.mediaVolume);
+      cb.setMusicPlaying(true);
+      this.getBridge()?.playMusic?.();
+      return;
     }
-  },
 
-  subscribeNativeEvents(handlers: NativeBridgeEventHandlers): () => void {
+    if (intent === "stop_music") {
+      audioEngine.stopBackgroundMusic();
+      cb.setMusicPlaying(false);
+      this.getBridge()?.stopMusic?.();
+      return;
+    }
+
+    if (intent === "flashlight_on") {
+      cb.setFlashlightOn(true);
+      this.setFlashlight(true);
+      return;
+    }
+
+    if (intent === "flashlight_off") {
+      cb.setFlashlightOn(false);
+      this.setFlashlight(false);
+      return;
+    }
+
+    if (intent === "call_contact") {
+      const target = (intentData.contactName || rawQuery.replace(/^gọi(\s+cho)?/i, "").trim()) || "Liên hệ";
+      cb.setActiveCallContact(target);
+      try {
+        this.getBridge()?.makeCall?.(target);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (intent === "set_reminder") {
+      const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+      const timeVal = intentData.reminderTime || "07:00";
+      const textVal = intentData.reminderText || rawQuery;
+      cb.addReminder({
+        id: `rem-${Date.now()}`,
+        time: timeVal,
+        text: textVal,
+        createdAt: nowStr,
+        completed: false,
+      });
+      try {
+        this.getBridge()?.setReminder?.(timeVal, textVal);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (intent === "volume_up") {
+      const next = Math.min(100, cb.assistantVolume + 15);
+      cb.updateAssistantVolume(next);
+      return;
+    }
+
+    if (intent === "volume_down") {
+      const next = Math.max(10, cb.assistantVolume - 15);
+      cb.updateAssistantVolume(next);
+      return;
+    }
+
+    if (intent === "set_volume") {
+      const val = typeof intentData.volumeLevel === "number" ? intentData.volumeLevel : cb.assistantVolume;
+      const clamped = Math.max(0, Math.min(100, val));
+      cb.updateAssistantVolume(clamped);
+      return;
+    }
+
+    if (intent === "driving_mode") {
+      cb.setScreenModeDriving();
+      return;
+    }
+
+    if (intent === "reply_notification") {
+      const reply = (intentData.replyText || rawQuery).trim();
+      if (reply) {
+        cb.onReplyNotification(reply);
+      }
+    }
+  }
+
+  subscribeNativeEvents(subs: NativeEventSubscriptions): () => void {
     if (typeof window === "undefined") return () => {};
-    const win = window as unknown as {
-      __onNativeAssistantEvent?: (eventName: string, payloadJson?: string) => void;
-    };
 
-    const listener = (eventName: string, payloadJson?: string) => {
-      let data: Record<string, unknown> = {};
-      if (payloadJson) {
-        try {
-          data = JSON.parse(payloadJson) as Record<string, unknown>;
-        } catch {
-          data = { text: payloadJson };
-        }
+    const onState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        subs.onAssistantStateChanged?.(detail.enabled);
       }
-
-      if (eventName === "assistant_state_changed" && typeof data.enabled === "boolean") {
-        handlers.onAssistantStateChanged?.(data.enabled);
-      } else if (eventName === "wake_command" && typeof data.text === "string") {
-        handlers.onWakeCommand?.(data.text);
-      } else if (eventName === "notification_received") {
-        handlers.onIncomingNotification?.({
-          appId: String(data.appId || "zalo"),
-          appName: String(data.appName || "Zalo"),
-          sender: String(data.sender || "Thông báo"),
-          rawContent: String(data.rawContent || ""),
+    };
+    const onWake = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string }>).detail;
+      subs.onWakeCommand?.(detail?.text || "");
+    };
+    const onNotif = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ appId?: string; appName?: string; sender?: string; rawContent?: string }>
+      ).detail;
+      if (detail?.rawContent) {
+        subs.onIncomingNotification?.({
+          appId: detail.appId || "zalo",
+          appName: detail.appName || "Zalo",
+          sender: detail.sender || "Thông báo",
+          rawContent: detail.rawContent,
         });
-      } else if (eventName === "proximity_changed" && typeof data.faceDown === "boolean") {
-        handlers.onProximityChanged?.(data.faceDown);
-      } else if (eventName === "flashlight_changed" && typeof data.enabled === "boolean") {
-        handlers.onFlashlightChanged?.(data.enabled);
-      } else if (eventName === "speech_interim" && typeof data.text === "string") {
-        handlers.onSpeechInterim?.(data.text);
-      } else if (eventName === "speech_final" && typeof data.text === "string") {
-        handlers.onSpeechFinal?.(data.text);
-      } else if (eventName === "speech_error") {
-        handlers.onSpeechError?.();
-      } else if (eventName === "in_app_browser_closed") {
-        handlers.onInAppBrowserClosed?.(String(data.url || ""));
+      }
+    };
+    const onProx = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ faceDown?: boolean }>).detail;
+      if (typeof detail?.faceDown === "boolean") {
+        subs.onProximityChanged?.(detail.faceDown);
+      }
+    };
+    const onFlash = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        subs.onFlashlightChanged?.(detail.enabled);
       }
     };
 
-    win.__onNativeAssistantEvent = listener;
+    window.addEventListener("troly:assistant-state", onState);
+    window.addEventListener("troly:wake-command", onWake);
+    window.addEventListener("troly:incoming-notification", onNotif);
+    window.addEventListener("troly:proximity-changed", onProx);
+    window.addEventListener("troly:flashlight-changed", onFlash);
+
     return () => {
-      if (win.__onNativeAssistantEvent === listener) {
-        delete win.__onNativeAssistantEvent;
-      }
+      window.removeEventListener("troly:assistant-state", onState);
+      window.removeEventListener("troly:wake-command", onWake);
+      window.removeEventListener("troly:incoming-notification", onNotif);
+      window.removeEventListener("troly:proximity-changed", onProx);
+      window.removeEventListener("troly:flashlight-changed", onFlash);
     };
-  },
-};
+  }
+}
+
+export const nativeCommandBridge = new NativeCommandBridge();
