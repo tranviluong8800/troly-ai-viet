@@ -48,6 +48,8 @@ import vn.trolyai.vietassistant.service.SmartNotificationListenerService
 import vn.trolyai.vietassistant.util.LatestNotificationStore
 import vn.trolyai.vietassistant.worker.WeatherAlertWorker
 import java.io.ByteArrayOutputStream
+import java.text.Normalizer
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -350,6 +352,98 @@ class MainActivity : BridgeActivity() {
     // =========================================================
     // DANH BẠ & ỨNG DỤNG CÀI ĐẶT
     // =========================================================
+
+    private fun normalizeLookupKey(input: String): String {
+        val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+        val withoutDiacritics = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return withoutDiacritics
+            .replace('đ', 'd')
+            .replace('Đ', 'D')
+            .lowercase(Locale.ROOT)
+            .trim()
+    }
+
+    private fun launchPackageDirectly(pkgName: String): Boolean {
+        val cleanPkg = pkgName.trim()
+        if (cleanPkg.isEmpty()) return false
+        return try {
+            val launchIntent = packageManager.getLaunchIntentForPackage(cleanPkg) ?: return false
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            emitEventToWeb(
+                "app_launched",
+                JSONObject().apply {
+                    put("packageName", cleanPkg)
+                    put("name", resolveAppDisplayName(cleanPkg))
+                }.toString()
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resolveAppDisplayName(pkgName: String): String {
+        return try {
+            val info = packageManager.getApplicationInfo(pkgName, 0)
+            packageManager.getApplicationLabel(info)?.toString().orEmpty().ifEmpty { pkgName }
+        } catch (_: Exception) {
+            pkgName
+        }
+    }
+
+    private fun resolveAppByQuery(rawQuery: String): String? {
+        val norm = normalizeLookupKey(rawQuery)
+        if (norm.isEmpty()) return null
+
+        val aliasPackages = when {
+            norm.contains("zalo") -> listOf("com.zing.zalo")
+            norm.contains("messenger") || norm.contains("mess") -> listOf("com.facebook.orca")
+            norm.contains("facebook") || norm == "fb" || norm.startsWith("fb ") ->
+                listOf("com.facebook.katana", "com.facebook.lite")
+            norm.contains("youtube") || norm == "yt" -> listOf("com.google.android.youtube")
+            norm.contains("tiktok") -> listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.musically")
+            norm.contains("shopee") -> listOf("com.shopee.vn")
+            else -> emptyList()
+        }
+
+        for (candidatePkg in aliasPackages) {
+            if (packageManager.getLaunchIntentForPackage(candidatePkg) != null) {
+                return candidatePkg
+            }
+        }
+
+        return try {
+            val launchIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolveList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(launchIntent, 0)
+            }
+
+            var bestPkg: String? = null
+            for (info in resolveList) {
+                val pkg = info.activityInfo?.packageName ?: continue
+                if (pkg == packageName) continue
+                val label = info.loadLabel(packageManager)?.toString().orEmpty()
+                val normLabel = normalizeLookupKey(label)
+                val normPkg = normalizeLookupKey(pkg)
+
+                if (normLabel == norm) {
+                    return pkg
+                }
+                if (bestPkg == null && (normLabel.contains(norm) || norm.contains(normLabel) || normPkg.contains(norm))) {
+                    bestPkg = pkg
+                }
+            }
+            bestPkg
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun hasContactsPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -738,6 +832,27 @@ class MainActivity : BridgeActivity() {
         @JavascriptInterface
         fun openAppPermissionSettingsFromHelper() {
             PermissionHelper.openAppPermissionSettings(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun launchAppByQuery(query: String): Boolean {
+            var launched = false
+            runOnUiUnit {
+                val matchedPkg = resolveAppByQuery(query)
+                if (matchedPkg != null) {
+                    launched = launchPackageDirectly(matchedPkg)
+                }
+            }
+            return launched
+        }
+
+        @JavascriptInterface
+        fun launchPackage(packageName: String): Boolean {
+            var launched = false
+            runOnUiUnit {
+                launched = launchPackageDirectly(packageName)
+            }
+            return launched
         }
 
         @JavascriptInterface
@@ -1408,7 +1523,7 @@ class MainActivity : BridgeActivity() {
                     startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     )
-                } catch (_: Exception) {
+                } catch (_: Exception)
                 }
             }
         }
