@@ -53,4 +53,15 @@ object LatestNotificationStore {
             null
         }
     }
+
+    fun clear(context: Context) {
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_JSON)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
 }
