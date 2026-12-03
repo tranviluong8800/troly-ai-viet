@@ -23,6 +23,7 @@ interface AndroidQuickSettingsShadeProps {
   isOpen: boolean;
   isFlashlightOn: boolean;
   glass3DEffects: boolean;
+  isLightTheme?: boolean;
   onToggleShade: () => void;
   onCloseShade: () => void;
   onToggleAssistant: () => void;
@@ -52,6 +53,7 @@ export const AndroidQuickSettingsShade: React.FC<AndroidQuickSettingsShadeProps>
   isOpen,
   isFlashlightOn,
   glass3DEffects,
+  isLightTheme = false,
   onToggleShade,
   onCloseShade,
   onToggleAssistant,
@@ -245,7 +247,7 @@ export const AndroidQuickSettingsShade: React.FC<AndroidQuickSettingsShadeProps>
         >
           <div
             className={`w-10 h-10 rounded-xl shrink-0 flex items-center justify-center ${
-              cfg.active ? "bg-white text-violet-950" : "bg-white/10 text-white/55"
+              cfg.active ? "liquid-glass-active" : "bg-white/10 text-white/55"
             }`}
           >
             <IconComp size={18} />
@@ -273,23 +275,33 @@ export const AndroidQuickSettingsShade: React.FC<AndroidQuickSettingsShadeProps>
   return (
     <>
       {/* Clean System Top Bar (No persistent notification on Status Bar) */}
-      <div className="relative z-40 w-full bg-[#090418]/90 backdrop-blur-md border-b border-white/10">
+      <div
+        className={`relative z-40 w-full backdrop-blur-md border-b ${
+          isLightTheme
+            ? "bg-white/90 border-indigo-200/80 text-slate-900"
+            : "bg-[#090418]/90 border-white/10 text-white"
+        }`}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-3 text-[11px] font-medium">
-          <span className="font-mono-tabular font-bold text-white">{nowStr}</span>
+          <span className={`font-mono-tabular font-bold ${isLightTheme ? "text-slate-900" : "text-white"}`}>{nowStr}</span>
 
           <button
             type="button"
             onClick={onToggleShade}
             aria-expanded={isOpen}
             aria-label="Mở Bảng Cài đặt nhanh Android"
-            className="h-7 px-3 rounded-lg hover:bg-white/10 text-white/85 hover:text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            className={`h-7 px-3 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              isLightTheme
+                ? "hover:bg-indigo-50 text-slate-800 hover:text-indigo-950"
+                : "hover:bg-white/10 text-white/85 hover:text-white"
+            }`}
           >
             <SlidersHorizontal size={12} />
             <span className="truncate">Cài đặt nhanh (Quick Settings)</span>
             {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
 
-          <div className="flex items-center gap-2 text-white/75 shrink-0">
+          <div className={`flex items-center gap-2 shrink-0 ${isLightTheme ? "text-slate-700" : "text-white/75"}`}>
             <Wifi size={12} />
             <BatteryCharging size={13} />
             <span className="font-mono-tabular hidden sm:inline">94%</span>
@@ -332,7 +344,7 @@ export const AndroidQuickSettingsShade: React.FC<AndroidQuickSettingsShadeProps>
                       onClick={() => setIsEditingTiles((v) => !v)}
                       className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                         isEditingTiles
-                          ? "bg-white text-violet-950"
+                          ? "liquid-glass-active"
                           : "bg-white/15 hover:bg-white/25 text-white"
                       }`}
                     >
