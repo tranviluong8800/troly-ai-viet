@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Nền bo tròn Tím Lam 3D -->
+    <path android:pathData="M24,8 L84,8 A16,16 0 0 1 100,24 L100,84 A16,16 0 0 1 84,100 L24,100 A16,16 0 0 1 8,84 L8,24 A16,16 0 0 1 24,8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="12"
+                android:startY="12"
+                android:endX="96"
+                android:endY="96"
+                android:type="linear">
+                <item android:color="#FF6D28D9" android:offset="0.0" />
+                <item android:color="#FF2563EB" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Ánh kính nổi phía trên -->
+    <path
+        android:fillColor="#33FFFFFF"
+        android:pathData="M24,10 L84,10 A14,14 0 0 1 98,24 L98,42 C76,52 32,52 10,42 L10,24 A14,14 0 0 1 24,10 Z" />
+
+    <!-- Thân Mic 3D trắng -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,24c-7.18,0 -13,5.82 -13,13v18c0,7.18 5.82,13 13,13s13,-5.82 13,-13V37C67,29.82 61.18,24 54,24z" />
+
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M33,54c0,11.6 9.4,21 21,21s21,-9.4 21,-21" />
+
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M54,75v10M41,85h26" />
+</vector>
