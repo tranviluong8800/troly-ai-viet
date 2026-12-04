@@ -31,6 +31,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Base64
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -70,11 +71,9 @@ class MainActivity : BridgeActivity() {
                         AssistantQuickTileService.EXTRA_ENABLED,
                         true
                     )
-
                     val payload = JSONObject()
                         .put("enabled", enabled)
                         .toString()
-
                     emitEventToWeb("assistant_state_changed", payload)
                 }
             } catch (_: Exception) {
@@ -85,7 +84,6 @@ class MainActivity : BridgeActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         configureLockScreenBehavior()
 
         try {
@@ -104,15 +102,8 @@ class MainActivity : BridgeActivity() {
                 webView.settings.domStorageEnabled = true
                 webView.settings.mediaPlaybackRequiresUserGesture = false
 
-                webView.addJavascriptInterface(
-                    AssistantJsBridge(),
-                    "AndroidAssistant"
-                )
-
-                webView.addJavascriptInterface(
-                    NativeAssistantBridge(),
-                    "TroLyNative"
-                )
+                webView.addJavascriptInterface(AssistantJsBridge(), "AndroidAssistant")
+                webView.addJavascriptInterface(NativeAssistantBridge(), "TroLyNative")
 
                 webView.webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(request: PermissionRequest) {
@@ -144,18 +135,10 @@ class MainActivity : BridgeActivity() {
 
     override fun onStart() {
         super.onStart()
-
         try {
-            val filter = IntentFilter(
-                AssistantQuickTileService.ACTION_ASSISTANT_STATE_CHANGED
-            )
-
+            val filter = IntentFilter(AssistantQuickTileService.ACTION_ASSISTANT_STATE_CHANGED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(
-                    tileStateReceiver,
-                    filter,
-                    RECEIVER_NOT_EXPORTED
-                )
+                registerReceiver(tileStateReceiver, filter, RECEIVER_NOT_EXPORTED)
             } else {
                 @Suppress("DEPRECATION")
                 registerReceiver(tileStateReceiver, filter)
@@ -169,7 +152,6 @@ class MainActivity : BridgeActivity() {
             unregisterReceiver(tileStateReceiver)
         } catch (_: Exception) {
         }
-
         super.onStop()
     }
 
@@ -214,20 +196,12 @@ class MainActivity : BridgeActivity() {
         activeSpeechRecognizer = null
     }
 
-    // =========================================================
-    // MÀN HÌNH KHÓA
-    // =========================================================
-
     private fun configureLockScreenBehavior() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 setShowWhenLocked(true)
                 setTurnScreenOn(true)
-
-                val km = getSystemService(
-                    Context.KEYGUARD_SERVICE
-                ) as? KeyguardManager
-
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                 km?.requestDismissKeyguard(this, null)
             } else {
                 @Suppress("DEPRECATION")
@@ -241,25 +215,13 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    // =========================================================
-    // ĐÈN PIN
-    // =========================================================
-
     private fun setTorchState(enabled: Boolean): Boolean {
         return try {
-            val cameraManager = getSystemService(
-                Context.CAMERA_SERVICE
-            ) as CameraManager
-
+            val cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
                 val chars = cameraManager.getCameraCharacteristics(id)
-                val hasFlash = chars.get(
-                    CameraCharacteristics.FLASH_INFO_AVAILABLE
-                ) ?: false
-                val facing = chars.get(
-                    CameraCharacteristics.LENS_FACING
-                )
-
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
                 hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
             } ?: return false
 
@@ -272,22 +234,14 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    // =========================================================
-    // ĐIỀU CHỈNH ÂM LƯỢNG
-    // =========================================================
-
     private fun adjustMediaVolume(direction: Int): Int {
         return try {
-            val audioManager = getSystemService(
-                Context.AUDIO_SERVICE
-            ) as AudioManager
-
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val flag = when (direction) {
                 1 -> AudioManager.ADJUST_RAISE
                 -1 -> AudioManager.ADJUST_LOWER
                 else -> AudioManager.ADJUST_SAME
             }
-
             if (direction != 0) {
                 audioManager.adjustStreamVolume(
                     AudioManager.STREAM_MUSIC,
@@ -295,50 +249,27 @@ class MainActivity : BridgeActivity() {
                     AudioManager.FLAG_SHOW_UI
                 )
             }
-
-            val current = audioManager.getStreamVolume(
-                AudioManager.STREAM_MUSIC
-            )
-
-            val max = audioManager.getStreamMaxVolume(
-                AudioManager.STREAM_MUSIC
-            ).coerceAtLeast(1)
-
+            val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
             (current.toFloat() / max.toFloat() * 100).toInt()
         } catch (_: Exception) {
             0
         }
     }
 
-    // =========================================================
-    // RUNG ĐIỆN THOẠI
-    // =========================================================
-
     private fun vibrateShort(durationMs: Long = 45L) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(
-                    Context.VIBRATOR_MANAGER_SERVICE
-                ) as VibratorManager
-
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
                 vm.defaultVibrator.vibrate(
-                    VibrationEffect.createOneShot(
-                        durationMs,
-                        VibrationEffect.DEFAULT_AMPLITUDE
-                    )
+                    VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE)
                 )
             } else {
                 @Suppress("DEPRECATION")
-                val vibrator = getSystemService(
-                    Context.VIBRATOR_SERVICE
-                ) as Vibrator
-
+                val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     vibrator.vibrate(
-                        VibrationEffect.createOneShot(
-                            durationMs,
-                            VibrationEffect.DEFAULT_AMPLITUDE
-                        )
+                        VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE)
                     )
                 } else {
                     @Suppress("DEPRECATION")
@@ -348,10 +279,6 @@ class MainActivity : BridgeActivity() {
         } catch (_: Exception) {
         }
     }
-
-    // =========================================================
-    // DANH BẠ & ỨNG DỤNG CÀI ĐẶT
-    // =========================================================
 
     private fun normalizeLookupKey(input: String): String {
         val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
@@ -695,25 +622,15 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    // =========================================================
-    // ĐĂNG KÝ CALLBACK SERVICE
-    // =========================================================
-
     private fun registerServiceCallbacks() {
         try {
             AssistantForegroundService.onWakeWordDetected = { cmd: String ->
-                val payload = JSONObject()
-                    .put("text", cmd)
-                    .toString()
-
+                val payload = JSONObject().put("text", cmd).toString()
                 emitEventToWeb("wake_command", payload)
             }
 
             AssistantForegroundService.onProximityStateChanged = { faceDown: Boolean ->
-                val payload = JSONObject()
-                    .put("faceDown", faceDown)
-                    .toString()
-
+                val payload = JSONObject().put("faceDown", faceDown).toString()
                 emitEventToWeb("proximity_changed", payload)
             }
 
@@ -727,62 +644,36 @@ class MainActivity : BridgeActivity() {
                         .put("spokenPrompt", spokenPrompt)
                         .put("alreadySpokenByNative", true)
                         .toString()
-
                     emitEventToWeb("notification_received", payload)
                 }
 
             WeatherAlertWorker.onSpeakWeatherAlert = { spokenText: String ->
-                val payload = JSONObject()
-                    .put("text", spokenText)
-                    .toString()
-
+                val payload = JSONObject().put("text", spokenText).toString()
                 emitEventToWeb("weather_alert", payload)
             }
         } catch (_: Exception) {
         }
     }
 
-    // =========================================================
-    // NHẬN LỆNH TỪ SERVICE
-    // =========================================================
-
     private fun handleIncomingIntent(intent: Intent?) {
         try {
-            val wakeCmd = intent?.getStringExtra(
-                AssistantForegroundService.EXTRA_WAKE_COMMAND
-            )
-
+            val wakeCmd = intent?.getStringExtra(AssistantForegroundService.EXTRA_WAKE_COMMAND)
             if (wakeCmd != null) {
-                val payload = JSONObject()
-                    .put("text", wakeCmd)
-                    .toString()
-
-                mainHandler.postDelayed(
-                    {
-                        emitEventToWeb("wake_command", payload)
-                    },
-                    450L
-                )
+                val payload = JSONObject().put("text", wakeCmd).toString()
+                mainHandler.postDelayed({
+                    emitEventToWeb("wake_command", payload)
+                }, 450L)
             }
         } catch (_: Exception) {
         }
     }
 
-    // =========================================================
-    // GỬI SỰ KIỆN SANG WEBVIEW
-    // =========================================================
-
-    private fun emitEventToWeb(
-        eventName: String,
-        payloadJson: String
-    ) {
+    private fun emitEventToWeb(eventName: String, payloadJson: String) {
         mainHandler.post {
             try {
                 val webView = bridge?.webView ?: return@post
-
                 val safeName = JSONObject.quote(eventName)
                 val safePayload = JSONObject.quote(payloadJson)
-
                 webView.evaluateJavascript(
                     "window.__onNativeAssistantEvent && " +
                         "window.__onNativeAssistantEvent($safeName, $safePayload);",
@@ -811,21 +702,11 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    // =========================================================
-    // CẦU NỐI ANDROID ASSISTANT
-    // =========================================================
-
     inner class AssistantJsBridge {
 
         private fun stripWakePrefix(rawText: String): String {
             var cleaned = rawText.trim()
-            val prefixes = listOf(
-                "ok trợ lý",
-                "o k trợ lý",
-                "hey trợ lý",
-                "trợ lý ơi",
-                "trợ lý"
-            )
+            val prefixes = listOf("ok trợ lý", "o k trợ lý", "hey trợ lý", "trợ lý ơi", "trợ lý")
             val lower = cleaned.lowercase(Locale.ROOT)
             for (p in prefixes) {
                 if (lower.startsWith(p)) {
@@ -840,7 +721,6 @@ class MainActivity : BridgeActivity() {
         fun dispatchVoiceCommand(rawCommand: String): Boolean {
             val cmd = stripWakePrefix(rawCommand)
             if (cmd.isEmpty()) return false
-
             val norm = normalizeLookupKey(cmd)
 
             return when {
@@ -851,7 +731,6 @@ class MainActivity : BridgeActivity() {
                     ).trim()
                     launchAppByQuery(target)
                 }
-
                 norm.startsWith("goi ") || norm.startsWith("goi dien ") -> {
                     val target = cmd.replaceFirst(
                         Regex("^(gọi điện cho|gọi cho|gọi điện|gọi)\\s+", RegexOption.IGNORE_CASE),
@@ -859,7 +738,6 @@ class MainActivity : BridgeActivity() {
                     ).trim()
                     callContact(target)
                 }
-
                 norm.startsWith("nhan tin ") || norm.startsWith("gui tin nhan ") || norm.startsWith("sms ") -> {
                     val target = cmd.replaceFirst(
                         Regex("^(nhắn tin cho|gửi tin nhắn cho|nhắn tin|gửi tin nhắn|sms)\\s+", RegexOption.IGNORE_CASE),
@@ -867,25 +745,16 @@ class MainActivity : BridgeActivity() {
                     ).trim()
                     sendSms(target, "")
                 }
-
-                norm.contains("bat den pin") || norm.contains("mo den pin") -> {
-                    setFlashlight(true)
-                }
-
-                norm.contains("tat den pin") -> {
-                    setFlashlight(false)
-                }
-
+                norm.contains("bat den pin") || norm.contains("mo den pin") -> setFlashlight(true)
+                norm.contains("tat den pin") -> setFlashlight(false)
                 norm.contains("tang am luong") -> {
                     adjustMediaVolume(1)
                     true
                 }
-
                 norm.contains("giam am luong") -> {
                     adjustMediaVolume(-1)
                     true
                 }
-
                 else -> {
                     emitEventToWeb(
                         "voice_command_routed",
@@ -921,7 +790,6 @@ class MainActivity : BridgeActivity() {
         fun launchAppByQuery(query: String): Boolean {
             val trimmedQuery = query.trim()
             if (trimmedQuery.isEmpty()) return false
-
             var launched = false
             runOnUiUnit {
                 val matchedPkg = resolveAppByQuery(trimmedQuery)
@@ -935,9 +803,7 @@ class MainActivity : BridgeActivity() {
                 } else {
                     emitEventToWeb(
                         "app_not_found",
-                        JSONObject().apply {
-                            put("query", trimmedQuery)
-                        }.toString()
+                        JSONObject().put("query", trimmedQuery).toString()
                     )
                 }
             }
@@ -956,19 +822,10 @@ class MainActivity : BridgeActivity() {
         @JavascriptInterface
         fun syncAssistantEnabled(enabled: Boolean) {
             try {
-                val prefs = getSharedPreferences(
-                    "assistant_prefs",
-                    MODE_PRIVATE
-                )
+                val prefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
+                prefs.edit().putBoolean("assistant_enabled", enabled).apply()
 
-                prefs.edit()
-                    .putBoolean("assistant_enabled", enabled)
-                    .apply()
-
-                val fgIntent = Intent(
-                    this@MainActivity,
-                    AssistantForegroundService::class.java
-                ).apply {
+                val fgIntent = Intent(this@MainActivity, AssistantForegroundService::class.java).apply {
                     action = if (enabled) {
                         AssistantForegroundService.ACTION_START
                     } else {
@@ -984,12 +841,7 @@ class MainActivity : BridgeActivity() {
                     } catch (_: Exception) {
                     }
                     try {
-                        stopService(
-                            Intent(
-                                this@MainActivity,
-                                FloatingBubbleService::class.java
-                            )
-                        )
+                        stopService(Intent(this@MainActivity, FloatingBubbleService::class.java))
                     } catch (_: Exception) {
                     }
                     try {
@@ -1001,9 +853,7 @@ class MainActivity : BridgeActivity() {
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     try {
-                        AssistantQuickTileService.syncTileFromApp(
-                            this@MainActivity
-                        )
+                        AssistantQuickTileService.syncTileFromApp(this@MainActivity)
                     } catch (_: Exception) {
                     }
                 }
@@ -1015,12 +865,7 @@ class MainActivity : BridgeActivity() {
         fun syncSettingsJson(jsonStr: String) {
             try {
                 val obj = JSONObject(jsonStr)
-
-                val prefs = getSharedPreferences(
-                    "assistant_prefs",
-                    MODE_PRIVATE
-                )
-
+                val prefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
                 val editor = prefs.edit()
 
                 editor.putString("assistant_name", obj.optString("assistantName", "Trợ lý AI"))
@@ -1051,19 +896,14 @@ class MainActivity : BridgeActivity() {
 
                 obj.optJSONArray("allowedHours")?.let { arr ->
                     for (h in 0 until minOf(24, arr.length())) {
-                        editor.putBoolean(
-                            "hour_enabled_$h",
-                            arr.optBoolean(h, true)
-                        )
+                        editor.putBoolean("hour_enabled_$h", arr.optBoolean(h, true))
                     }
                 }
 
                 obj.optJSONArray("installedApps")?.let { appsArr ->
                     val allowedSet = mutableSetOf<String>()
-
                     for (i in 0 until appsArr.length()) {
                         val appObj = appsArr.optJSONObject(i) ?: continue
-
                         if (appObj.optBoolean("enabled", false)) {
                             val pkg = appObj.optString("packageName", "")
                             if (pkg.isNotBlank()) {
@@ -1071,7 +911,6 @@ class MainActivity : BridgeActivity() {
                             }
                         }
                     }
-
                     editor.putStringSet("allowed_apps", allowedSet)
                 }
 
@@ -1092,13 +931,9 @@ class MainActivity : BridgeActivity() {
                     obj.optBoolean("backgroundListening", true) &&
                     hasMicrophonePermission()
                 ) {
-                    val fgIntent = Intent(
-                        this@MainActivity,
-                        AssistantForegroundService::class.java
-                    ).apply {
+                    val fgIntent = Intent(this@MainActivity, AssistantForegroundService::class.java).apply {
                         action = AssistantForegroundService.ACTION_REFRESH_STATE
                     }
-
                     startForegroundServiceSafely(fgIntent)
                 }
             } catch (_: Exception) {
@@ -1106,12 +941,7 @@ class MainActivity : BridgeActivity() {
         }
 
         @JavascriptInterface
-        fun speak(
-            text: String,
-            rate: Float,
-            pitch: Float,
-            volume: Float
-        ): Boolean {
+        fun speak(text: String, rate: Float, pitch: Float, volume: Float): Boolean {
             return try {
                 val engine = ttsEngine ?: AssistantTtsEngine.getInstance(applicationContext).also {
                     ttsEngine = it
@@ -1137,11 +967,7 @@ class MainActivity : BridgeActivity() {
         }
 
         @JavascriptInterface
-        fun setVolumes(
-            assistantPercent: Int,
-            mediaPercent: Int,
-            autoDuck: Boolean
-        ) {
+        fun setVolumes(assistantPercent: Int, mediaPercent: Int, autoDuck: Boolean) {
             try {
                 ttsEngine?.duckingManager?.updateAssistantVolumePercent(assistantPercent)
                 ttsEngine?.duckingManager?.updateMediaVolumePercent(mediaPercent)
@@ -1204,19 +1030,13 @@ class MainActivity : BridgeActivity() {
         fun controlMedia(action: String) {
             try {
                 val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-
                 val keyCode = if (action == "play") {
-                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+                    KeyEvent.KEYCODE_MEDIA_PLAY
                 } else {
-                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+                    KeyEvent.KEYCODE_MEDIA_PAUSE
                 }
-
-                am.dispatchMediaKeyEvent(
-                    android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
-                )
-                am.dispatchMediaKeyEvent(
-                    android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
-                )
+                am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             } catch (_: Exception) {
             }
         }
@@ -1227,7 +1047,6 @@ class MainActivity : BridgeActivity() {
                 val parts = time.split(":")
                 val hour = parts.getOrNull(0)?.toIntOrNull() ?: 7
                 val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
-
                 val alarmIntent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                     putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
                     putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
@@ -1235,7 +1054,6 @@ class MainActivity : BridgeActivity() {
                     putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-
                 startActivity(alarmIntent)
                 true
             } catch (_: Exception) {
@@ -1244,15 +1062,9 @@ class MainActivity : BridgeActivity() {
         }
 
         @JavascriptInterface
-        fun sendNotificationReply(
-            packageOrAppId: String,
-            replyText: String
-        ): Boolean {
+        fun sendNotificationReply(packageOrAppId: String, replyText: String): Boolean {
             return try {
-                SmartNotificationListenerService.sendReplyForPackage(
-                    packageOrAppId,
-                    replyText
-                )
+                SmartNotificationListenerService.sendReplyForPackage(packageOrAppId, replyText)
             } catch (_: Exception) {
                 false
             }
@@ -1263,39 +1075,27 @@ class MainActivity : BridgeActivity() {
             mainHandler.post {
                 try {
                     when (permKey) {
-                        "microphone" -> {
-                            ActivityCompat.requestPermissions(
-                                this@MainActivity,
-                                arrayOf(Manifest.permission.RECORD_AUDIO),
-                                1001
-                            )
-                        }
-
-                        "location" -> {
-                            ActivityCompat.requestPermissions(
-                                this@MainActivity,
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                ),
-                                1002
-                            )
-                        }
-
-                        "contacts" -> {
-                            ActivityCompat.requestPermissions(
-                                this@MainActivity,
-                                arrayOf(Manifest.permission.READ_CONTACTS),
-                                1004
-                            )
-                        }
-
-                        "notificationAccess" -> {
-                            startActivity(
-                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                            )
-                        }
-
+                        "microphone" -> ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            arrayOf(Manifest.permission.RECORD_AUDIO),
+                            1001
+                        )
+                        "location" -> ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            ),
+                            1002
+                        )
+                        "contacts" -> ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            arrayOf(Manifest.permission.READ_CONTACTS),
+                            1004
+                        )
+                        "notificationAccess" -> startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                        )
                         "lockScreenOverlay" -> {
                             if (
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
@@ -1309,15 +1109,11 @@ class MainActivity : BridgeActivity() {
                                 )
                             }
                         }
-
                         "backgroundService" -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                startActivity(
-                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                )
+                                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                             }
                         }
-
                         else -> {
                             val perms = mutableListOf(
                                 Manifest.permission.RECORD_AUDIO,
@@ -1326,16 +1122,10 @@ class MainActivity : BridgeActivity() {
                                 Manifest.permission.READ_CONTACTS,
                                 Manifest.permission.ACCESS_FINE_LOCATION
                             )
-
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 perms.add(Manifest.permission.POST_NOTIFICATIONS)
                             }
-
-                            ActivityCompat.requestPermissions(
-                                this@MainActivity,
-                                perms.toTypedArray(),
-                                1003
-                            )
+                            ActivityCompat.requestPermissions(this@MainActivity, perms.toTypedArray(), 1003)
                         }
                     }
                 } catch (_: Exception) {
@@ -1384,10 +1174,7 @@ class MainActivity : BridgeActivity() {
             Thread {
                 try {
                     val apps = queryInstalledAppsJsonArray()
-                    emitEventToWeb(
-                        "installed_apps_loaded",
-                        JSONObject().put("apps", apps).toString()
-                    )
+                    emitEventToWeb("installed_apps_loaded", JSONObject().put("apps", apps).toString())
                 } catch (_: Exception) {
                 }
             }.start()
@@ -1485,67 +1272,49 @@ class MainActivity : BridgeActivity() {
                     }
 
                     releaseSpeechRecognizer()
-
                     val rec = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
                     activeSpeechRecognizer = rec
 
-                    rec.setRecognitionListener(
-                        object : RecognitionListener {
-                            override fun onReadyForSpeech(params: Bundle?) {}
-                            override fun onBeginningOfSpeech() {}
-                            override fun onRmsChanged(rmsdB: Float) {
-                                val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                                emitEventToWeb(
-                                    "speech_level",
-                                    JSONObject().put("level", norm.toDouble()).toString()
-                                )
-                            }
-                            override fun onBufferReceived(buffer: ByteArray?) {}
-                            override fun onEndOfSpeech() {}
-
-                            override fun onError(error: Int) {
-                                releaseSpeechRecognizer()
-                                emitEventToWeb(
-                                    "speech_error",
-                                    JSONObject().put("code", error).toString()
-                                )
-                            }
-
-                            override fun onPartialResults(partialResults: Bundle?) {
-                                val txt = partialResults
-                                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                    ?.firstOrNull()
-                                    .orEmpty()
-
-                                if (txt.isNotEmpty()) {
-                                    emitEventToWeb(
-                                        "speech_interim",
-                                        JSONObject().put("text", txt).toString()
-                                    )
-                                }
-                            }
-
-                            override fun onResults(results: Bundle?) {
-                                val txt = results
-                                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                    ?.firstOrNull()
-                                    .orEmpty()
-
-                                releaseSpeechRecognizer()
-
-                                if (txt.isNotEmpty()) {
-                                    emitEventToWeb(
-                                        "speech_final",
-                                        JSONObject().put("text", txt).toString()
-                                    )
-                                } else {
-                                    emitEventToWeb("speech_error", "{}")
-                                }
-                            }
-
-                            override fun onEvent(eventType: Int, params: Bundle?) {}
+                    rec.setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {}
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {
+                            val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                            emitEventToWeb("speech_level", JSONObject().put("level", norm.toDouble()).toString())
                         }
-                    )
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {}
+
+                        override fun onError(error: Int) {
+                            releaseSpeechRecognizer()
+                            emitEventToWeb("speech_error", JSONObject().put("code", error).toString())
+                        }
+
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            val txt = partialResults
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                .orEmpty()
+                            if (txt.isNotEmpty()) {
+                                emitEventToWeb("speech_interim", JSONObject().put("text", txt).toString())
+                            }
+                        }
+
+                        override fun onResults(results: Bundle?) {
+                            val txt = results
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                .orEmpty()
+                            releaseSpeechRecognizer()
+                            if (txt.isNotEmpty()) {
+                                emitEventToWeb("speech_final", JSONObject().put("text", txt).toString())
+                            } else {
+                                emitEventToWeb("speech_error", "{}")
+                            }
+                        }
+
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
 
                     val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(
@@ -1562,7 +1331,6 @@ class MainActivity : BridgeActivity() {
                     emitEventToWeb("speech_error", "{}")
                 }
             }
-
             return true
         }
 
@@ -1581,10 +1349,6 @@ class MainActivity : BridgeActivity() {
             }
         }
     }
-
-    // =========================================================
-    // CẦU NỐI TROLY NATIVE
-    // =========================================================
 
     inner class NativeAssistantBridge {
 
@@ -1626,9 +1390,7 @@ class MainActivity : BridgeActivity() {
         fun openNotificationListenerSettings() {
             mainHandler.post {
                 try {
-                    startActivity(
-                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                    )
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 } catch (_: Exception) {
                 }
             }
@@ -1638,11 +1400,12 @@ class MainActivity : BridgeActivity() {
         fun openOverlayPermissionSettings() {
             mainHandler.post {
                 try {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
                     )
-                    startActivity(intent)
                 } catch (_: Exception) {
                 }
             }
@@ -1652,7 +1415,6 @@ class MainActivity : BridgeActivity() {
         fun getLatestNotificationJson(): String? {
             return try {
                 val item = LatestNotificationStore.getLatest(applicationContext) ?: return null
-
                 JSONObject().apply {
                     put("packageName", item.packageName)
                     put("sender", item.sender)
@@ -1664,10 +1426,6 @@ class MainActivity : BridgeActivity() {
             }
         }
     }
-
-    // =========================================================
-    // CHẠY TÁC VỤ TRÊN UI THREAD
-    // =========================================================
 
     private fun runOnUiUnit(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -1687,7 +1445,6 @@ class MainActivity : BridgeActivity() {
                 latch.countDown()
             }
         }
-
         latch.await(3, TimeUnit.SECONDS)
     }
 }
