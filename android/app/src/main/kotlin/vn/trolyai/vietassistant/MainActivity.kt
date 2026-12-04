@@ -624,18 +624,18 @@ class MainActivity : BridgeActivity() {
 
     private fun registerServiceCallbacks() {
         try {
-            AssistantForegroundService.onWakeWordDetected = { cmd: String ->
+            AssistantForegroundService.onWakeWordDetected = { cmd ->
                 val payload = JSONObject().put("text", cmd).toString()
                 emitEventToWeb("wake_command", payload)
             }
 
-            AssistantForegroundService.onProximityStateChanged = { faceDown: Boolean ->
+            AssistantForegroundService.onProximityStateChanged = { faceDown ->
                 val payload = JSONObject().put("faceDown", faceDown).toString()
                 emitEventToWeb("proximity_changed", payload)
             }
 
             SmartNotificationListenerService.onNotificationSpeakRequest =
-                { pkg: String, appName: String, sender: String, rawContent: String, spokenPrompt: String ->
+                { pkg, appName, sender, rawContent, spokenPrompt ->
                     val payload = JSONObject()
                         .put("appId", pkg)
                         .put("appName", appName)
@@ -647,7 +647,7 @@ class MainActivity : BridgeActivity() {
                     emitEventToWeb("notification_received", payload)
                 }
 
-            WeatherAlertWorker.onSpeakWeatherAlert = { spokenText: String ->
+            WeatherAlertWorker.onSpeakWeatherAlert = { spokenText ->
                 val payload = JSONObject().put("text", spokenText).toString()
                 emitEventToWeb("weather_alert", payload)
             }
@@ -971,7 +971,7 @@ class MainActivity : BridgeActivity() {
             try {
                 ttsEngine?.duckingManager?.updateAssistantVolumePercent(assistantPercent)
                 ttsEngine?.duckingManager?.updateMediaVolumePercent(mediaPercent)
-                ttsEngine?.duckingManager?.autoDuckEnabled = autoDuck
+                ttsEngine?.duckingManager?.let { it.autoDuckEnabled = autoDuck }
             } catch (_: Exception) {
             }
         }
